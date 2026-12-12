@@ -142,15 +142,47 @@ function renderTexturedBrushDabs(
       dabIndex++;
       const seedBase = strokeSeed * 31 + dabIndex * 17;
 
-      if (texture === 'airbrush') {
+      if (texture === 'airbrush' || texture === 'softRound') {
+        const coreOpacity = texture === 'softRound' ? 0.48 : 0.28;
+        const midOpacity = texture === 'softRound' ? 0.22 : 0.1;
         const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
-        grad.addColorStop(0, `rgba(${r},${g},${b},${(baseAlpha * 0.28 * pressure).toFixed(3)})`);
-        grad.addColorStop(0.55, `rgba(${r},${g},${b},${(baseAlpha * 0.1 * pressure).toFixed(3)})`);
+        grad.addColorStop(0, `rgba(${r},${g},${b},${(baseAlpha * coreOpacity * pressure).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(${r},${g},${b},${(baseAlpha * midOpacity * pressure).toFixed(3)})`);
         grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.arc(x, y, radius, 0, Math.PI * 2);
         ctx.fill();
+      } else if (texture === 'oilImpasto') {
+        // Thick directional oil paint impasto with subtle ridge highlight
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.fillStyle = `rgba(${r},${g},${b},${(baseAlpha * 0.82).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, radius * 1.05, radius * 0.65, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(${Math.min(255, r + 32)},${Math.min(255, g + 32)},${Math.min(255, b + 32)},${(baseAlpha * 0.35).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1, radius * 0.18);
+        ctx.beginPath();
+        ctx.moveTo(-radius * 0.6, -radius * 0.22);
+        ctx.lineTo(radius * 0.6, -radius * 0.22);
+        ctx.stroke();
+        ctx.restore();
+      } else if (texture === 'stippleSpray') {
+        const dots = 12;
+        const spread = radius * (1.2 + (stroke.scatter ?? 0.6));
+        for (let k = 0; k < dots; k++) {
+          const rDist = Math.sqrt(seededRandom(seedBase + k * 7)) * spread;
+          const rAng = seededRandom(seedBase + k * 13) * Math.PI * 2;
+          const sx = x + Math.cos(rAng) * rDist;
+          const sy = y + Math.sin(rAng) * rDist;
+          const dSize = Math.max(0.8, radius * (0.09 + seededRandom(seedBase + k * 17) * 0.14));
+          ctx.fillStyle = `rgba(${r},${g},${b},${(baseAlpha * (0.4 + seededRandom(seedBase + k * 29) * 0.55)).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, dSize, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else if (texture === 'watercolor') {
         const wobble = (seededRandom(seedBase) - 0.5) * radius * 0.35;
         const grad = ctx.createRadialGradient(x + wobble, y - wobble, radius * 0.2, x, y, radius * 1.15);
@@ -340,13 +372,16 @@ export function renderVectorStroke(
     return;
   }
 
-  // Vector Brush (Solid Ink / G-Pen / Calligraphy / Textured Brushes)
+  // Vector Brush (Solid Ink / G-Pen / Calligraphy / Technical Pen / Textured Brushes)
   const isTextured: boolean =
     stroke.texture === 'pencilGrain' ||
     stroke.texture === 'charcoal' ||
     stroke.texture === 'dryBristle' ||
     stroke.texture === 'watercolor' ||
-    stroke.texture === 'airbrush';
+    stroke.texture === 'airbrush' ||
+    stroke.texture === 'oilImpasto' ||
+    stroke.texture === 'stippleSpray' ||
+    stroke.texture === 'softRound';
 
   if (isTextured) {
     const baseHex = options?.tintOverride ?? pot?.color ?? '#18181B';

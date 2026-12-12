@@ -7,16 +7,23 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { ExportModal } from './components/ExportModal';
 import { NodeView } from './components/NodeView';
 import { InspectorTab, RightInspector } from './components/RightInspector';
 import { SceneSettingsModal } from './components/SceneSettingsModal';
+import { Stage3DView } from './components/Stage3DView';
 import { StageCanvas } from './components/StageCanvas';
 import { TimelinePanel } from './components/TimelinePanel';
 import { ToolDock } from './components/ToolDock';
 import { TopBar } from './components/TopBar';
 import { XsheetView } from './components/XsheetView';
+import {
+  computeBreakdownKeyframe,
+  createEnvelopeFromBounds,
+  createMeshWarpGrid,
+} from './engine/deformers';
 import { createBlankScene, createDemoScene } from './engine/demoScene';
-import { evaluateLayerStateAtFrame, getExposedDrawingId } from './engine/math';
+import { evaluateLayerStateAtFrame, getExposedDrawingId, getStrokesBounds } from './engine/math';
 import {
   exportCurrentFramePng,
   exportSceneJson,
@@ -31,14 +38,18 @@ import {
   BoneNode,
   BrushPreset,
   ColourPot,
+  CurveDeformerPose,
   DEFAULT_EASING,
   DEFAULT_TRANSFORM,
+  DeformerType,
   DrawingCell,
   EasingCurve,
   LayerEffectConfig,
   LibraryTemplate,
+  MasterControllerState,
   OnionSkinConfig,
   Point2D,
+  PuppetPin,
   STUDIO_BRUSH_PRESETS,
   StageViewSettings,
   StudioLayer,
@@ -72,6 +83,8 @@ export default function App() {
   const [currentFrame, setCurrentFrame] = useState<number>(1);
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>('camera');
   const [activeLayerId, setActiveLayerId] = useState<string>(() => {
+    const foxBody = scene.layers.find((l) => l.id === 'layer-fox-body');
+    if (foxBody) return foxBody.id;
     const firstDrawing = scene.layers.find((l) => l.type === 'drawing');
     return firstDrawing?.id ?? scene.layers[0]?.id ?? '';
   });
@@ -81,6 +94,7 @@ export default function App() {
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('tool');
   const [mobileSheet, setMobileSheet] = useState<MobileSheet>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportProgress, setExportProgress] = useState<number | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
 
@@ -97,12 +111,15 @@ export default function App() {
       brushSize: preset.size,
       minSizeRatio: preset.minSizeRatio,
       smoothing: preset.smoothing,
+      stabilizer: 0.25,
       opacity: preset.opacity,
       hardness: preset.hardness,
       texture: preset.texture,
       calligraphyAngle: preset.calligraphyAngle,
+      scatter: preset.scatter ?? 0.5,
       usePressure: true,
       autoFlatten: false,
+      symmetry: 'off',
       pencilSize: 5,
       pencilCap: 'round',
       shapeFillEnabled: false,
@@ -110,9 +127,14 @@ export default function App() {
       closeGapLevel: 'medium',
       paintUsesLineArt: true,
       eraserSize: 22,
+      liquifyMode: 'push',
+      liquifyRadius: 75,
+      liquifyStrength: 0.65,
       textContent: 'ToonSe',
       textFontSize: 42,
       boneMode: 'pose',
+      boneKind: 'shapeAware',
+      puppetMode: 'addPin',
     };
   });
 
@@ -128,6 +150,7 @@ export default function App() {
     cameraMask: true,
     checkerboardBg: false,
     renderAntialiasing: true,
+    focalLength: 900,
   });
 
   const [onionSkin, setOnionSkin] = useState<OnionSkinConfig>({
@@ -371,6 +394,222 @@ export default function App() {
     }));
     showToast('Toggled Stop-Motion / Motion Keyframe');
   }, [activeLayer, commitSceneChange, currentFrame, showToast]);
+
+  const handleToggleShapeTween = useCallback(() => {
+    if (!activeLayer || activeLayer.type !== 'drawing') return;
+    commitSceneChange((prev) => ({
+      ...prev,
+      layers: prev.layers.map((layer) => {
+        if (layer.id !== activeLayer.id) return layer;
+        const idx = layer.keyframes.findIndex((k) => k.frame === currentFrame);
+        const evalState = evaluateLayerStateAtFrame(layer.keyframes, currentFrame);
+        const nextKfs = [...layer.keyframes];
+        if (idx >= 0) {
+          nextKfs[idx] = { ...nextKfs[idx], shapeTween: !nextKfs[idx].shapeTween };
+        } else {
+          nextKfs.push({
+            frame: currentFrame,
+            transform: evalState.transform,
+            boneAngles: evalState.boneAngles,
+            easing: { ...DEFAULT_EASING },
+            shapeTween: true,
+          });
+          nextKfs.sort((a, b) => a.frame - b.frame);
+        }
+        return { ...layer, keyframes: nextKfs };
+      }),
+    }));
+    showToast(`Toggled Shape Morph Tween on Frame ${currentFrame}`);
+  }, [activeLayer, commitSceneChange, currentFrame, showToast]);
+
+  const handleUpdateDeformerKeyframe = useCallback(
+    (
+      layerId: string,
+      frame: number,
+      patch: {
+        curvePose?: CurveDeformerPose;
+        envelopePoints?: Point2D[];
+        meshVertices?: Point2D[];
+        puppetPinOffsets?: Record<string, { dx: number; dy: number; rot?: number }>;
+      }
+    ) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((layer) => {
+          if (layer.id !== layerId) return layer;
+          const evaluated = evaluateLayerStateAtFrame(layer.keyframes, frame);
+          const idx = layer.keyframes.findIndex((k) => k.frame === frame);
+          const nextKfs = [...layer.keyframes];
+          if (idx >= 0) {
+            nextKfs[idx] = { ...nextKfs[idx], ...patch };
+          } else {
+            nextKfs.push({
+              frame,
+              transform: evaluated.transform,
+              boneAngles: evaluated.boneAngles,
+              easing: { ...DEFAULT_EASING },
+              ...patch,
+            });
+            nextKfs.sort((a, b) => a.frame - b.frame);
+          }
+          return { ...layer, keyframes: nextKfs };
+        }),
+      }), false);
+    },
+    [commitSceneChange]
+  );
+
+  const handleInitLayerDeformer = useCallback(
+    (layerId: string, kind: 'curve' | 'envelope' | 'mesh', gridSize = 3) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((layer) => {
+          if (layer.id !== layerId || layer.type !== 'drawing') return layer;
+          const cellId = getExposedDrawingId(layer, currentFrame);
+          const cell = cellId ? layer.drawings[cellId] : undefined;
+          const allStrokes = cell
+            ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay]
+            : [];
+          const bounds = getStrokesBounds(allStrokes) ?? {
+            minX: prev.width * 0.35,
+            minY: prev.height * 0.25,
+            maxX: prev.width * 0.65,
+            maxY: prev.height * 0.75,
+            width: prev.width * 0.3,
+            height: prev.height * 0.5,
+            cx: prev.width * 0.5,
+            cy: prev.height * 0.5,
+          };
+
+          if (kind === 'curve') {
+            const p0 = { x: bounds.cx, y: bounds.maxY };
+            const p1 = { x: bounds.cx, y: bounds.minY };
+            const c0 = { x: bounds.cx, y: bounds.maxY - (bounds.maxY - bounds.minY) * 0.33 };
+            const c1 = { x: bounds.cx, y: bounds.minY + (bounds.maxY - bounds.minY) * 0.33 };
+            return {
+              ...layer,
+              deformerMode: 'curve',
+              curveDeformer: {
+                id: `curve_${Date.now().toString(36)}`,
+                restP0: p0,
+                restC0: c0,
+                restC1: c1,
+                restP1: p1,
+                radius: Math.max(120, Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY) * 0.75),
+              },
+              keyframes: layer.keyframes.map((k) => ({ ...k, curvePose: undefined })),
+            };
+          }
+          if (kind === 'envelope') {
+            return {
+              ...layer,
+              deformerMode: 'envelope',
+              envelopeDeformer: createEnvelopeFromBounds(bounds),
+              keyframes: layer.keyframes.map((k) => ({ ...k, envelopePoints: undefined })),
+            };
+          }
+          return {
+            ...layer,
+            deformerMode: 'meshWarp',
+            meshWarp: createMeshWarpGrid(bounds, gridSize, gridSize),
+            keyframes: layer.keyframes.map((k) => ({ ...k, meshVertices: undefined })),
+          };
+        }),
+      }));
+    },
+    [commitSceneChange, currentFrame]
+  );
+
+  const handleAddPuppetPin = useCallback(
+    (layerId: string, pin: PuppetPin) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === layerId
+            ? { ...l, deformerMode: 'puppetWarp', puppetPins: [...(l.puppetPins ?? []), pin] }
+            : l
+        ),
+      }));
+    },
+    [commitSceneChange]
+  );
+
+  const handleResetLayerDeformerPose = useCallback(
+    (kind: 'curve' | 'envelope' | 'mesh' | 'puppet') => {
+      if (!activeLayer) return;
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== activeLayer.id) return l;
+          return {
+            ...l,
+            keyframes: l.keyframes.map((k) => {
+              if (k.frame !== currentFrame) return k;
+              if (kind === 'curve') return { ...k, curvePose: undefined };
+              if (kind === 'envelope') return { ...k, envelopePoints: undefined };
+              if (kind === 'mesh') return { ...k, meshVertices: undefined };
+              return { ...k, puppetPinOffsets: {} };
+            }),
+          };
+        }),
+      }));
+      showToast(`Reset ${kind} deformer pose`);
+    },
+    [activeLayer, commitSceneChange, currentFrame, showToast]
+  );
+
+  const handleRemoveLayerDeformer = useCallback(
+    (kind: 'curve' | 'envelope' | 'mesh' | 'puppet') => {
+      if (!activeLayer) return;
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== activeLayer.id) return l;
+          if (kind === 'curve') return { ...l, curveDeformer: null };
+          if (kind === 'envelope') return { ...l, envelopeDeformer: null };
+          if (kind === 'mesh') return { ...l, meshWarp: null };
+          return { ...l, puppetPins: [] };
+        }),
+      }));
+      showToast(`Removed ${kind} deformer`);
+    },
+    [activeLayer, commitSceneChange, showToast]
+  );
+
+  const handleApplyBreakdownPose = useCallback(
+    (biasWeight: number) => {
+      if (!activeLayer) return;
+      const breakdownKf = computeBreakdownKeyframe(activeLayer.keyframes, currentFrame, biasWeight);
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== activeLayer.id) return l;
+          const filtered = l.keyframes.filter((k) => k.frame !== currentFrame);
+          return {
+            ...l,
+            keyframes: [...filtered, breakdownKf].sort((a, b) => a.frame - b.frame),
+          };
+        }),
+      }));
+      showToast(`Applied ${Math.round(biasWeight * 100)}% breakdown pose on F${currentFrame}`);
+    },
+    [activeLayer, commitSceneChange, currentFrame, showToast]
+  );
+
+  const handleUpdateMasterController = useCallback((patch: Partial<MasterControllerState>) => {
+    setScene((prev) => ({
+      ...prev,
+      masterController: {
+        enabled: prev.masterController?.enabled ?? false,
+        name: prev.masterController?.name ?? 'Rig_XY',
+        targetLayerId: prev.masterController?.targetLayerId ?? prev.layers[0]?.id ?? '',
+        x: prev.masterController?.x ?? 0,
+        y: prev.masterController?.y ?? 0,
+        screenPos: prev.masterController?.screenPos ?? { x: 14, y: 14 },
+        ...patch,
+      },
+    }));
+  }, []);
 
   const handleCreateBlankDrawing = useCallback(() => {
     if (!activeLayer || activeLayer.type !== 'drawing') return;
@@ -704,6 +943,18 @@ export default function App() {
         setToolConfig((c) => ({ ...c, activeTool: 'transform' }));
         return;
       }
+      if (e.shiftKey && e.key.toLowerCase() === 'c') {
+        setToolConfig((c) => ({ ...c, activeTool: 'curveDeform' }));
+        return;
+      }
+      if (e.shiftKey && e.key.toLowerCase() === 'e') {
+        setToolConfig((c) => ({ ...c, activeTool: 'envelopeDeform' }));
+        return;
+      }
+      if (e.shiftKey && e.key.toLowerCase() === 'p') {
+        setToolConfig((c) => ({ ...c, activeTool: 'puppetWarp' }));
+        return;
+      }
       if (e.shiftKey && e.key.toLowerCase() === 'k') {
         setViewSettings((v) => ({ ...v, showStrokes: !v.showStrokes }));
         return;
@@ -715,6 +966,7 @@ export default function App() {
         w: 'centerline',
         b: 'brush',
         p: 'pencil',
+        q: 'liquify',
         e: 'eraser',
         t: 'text',
         l: 'line',
@@ -726,6 +978,7 @@ export default function App() {
         x: 'cutter',
         i: 'dropper',
         d: 'bone',
+        m: 'meshWarp',
         h: 'hand',
         z: 'zoom',
         r: 'rotateView',
@@ -916,6 +1169,20 @@ export default function App() {
         boneAngles: { ...prevBones, [boneId]: angle },
       }));
     },
+    onSetLayerDeformerMode: (mode: DeformerType) => {
+      if (!activeLayer) return;
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => (l.id === activeLayer.id ? { ...l, deformerMode: mode } : l)),
+      }));
+      showToast(`Switched deformer mode to ${mode}`);
+    },
+    onInitLayerDeformer: handleInitLayerDeformer,
+    onResetLayerDeformerPose: handleResetLayerDeformerPose,
+    onRemoveLayerDeformer: handleRemoveLayerDeformer,
+    onApplyBreakdownPose: handleApplyBreakdownPose,
+    onToggleShapeTween: handleToggleShapeTween,
+    onUpdateMasterController: handleUpdateMasterController,
     onSubstituteDrawing: (drawingId: string) => {
       if (!activeLayer || activeLayer.type !== 'drawing') return;
       commitSceneChange((prev) => ({
@@ -1030,6 +1297,7 @@ export default function App() {
     },
     onInsertKeyframe: handleInsertKeyframe,
     onToggleStopMotionKeyframe: handleToggleStopMotionKeyframe,
+    onToggleShapeTween: handleToggleShapeTween,
     onCreateBlankDrawing: handleCreateBlankDrawing,
     onDuplicateDrawing: handleDuplicateDrawing,
     onExtendExposure: handleExtendExposure,
@@ -1087,6 +1355,7 @@ export default function App() {
           showToast('Exported Sprite Sheet PNG');
         }}
         onExportWebm={handleExportWebm}
+        onOpenExportStudio={() => setExportModalOpen(true)}
         onOpenSceneSettings={() => setSettingsOpen(true)}
       />
 
@@ -1100,7 +1369,7 @@ export default function App() {
           />
         </div>
 
-        {/* Center Viewport: Camera / Drawing / Node View / Xsheet */}
+        {/* Center Viewport: Camera / Drawing / 3D Space / Node View / Xsheet */}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden relative">
           {(workspaceView === 'camera' || workspaceView === 'drawing') && (
             <StageCanvas
@@ -1127,11 +1396,32 @@ export default function App() {
                   ),
                 }));
               }}
+              onUpdateDeformerKeyframe={handleUpdateDeformerKeyframe}
+              onInitLayerDeformer={handleInitLayerDeformer}
+              onAddPuppetPin={handleAddPuppetPin}
+              onUpdateMasterController={handleUpdateMasterController}
               onPickColorFromCanvas={handlePickColorFromCanvas}
               onCreateColourArtFromLineArt={handleCreateColourArtFromLineArt}
               onUndo={handleUndo}
               onRedo={handleRedo}
               onStatusMessage={showToast}
+            />
+          )}
+
+          {workspaceView === 'stage3d' && (
+            <Stage3DView
+              scene={scene}
+              currentFrame={currentFrame}
+              activeLayerId={activeLayerId}
+              onSelectLayer={setActiveLayerId}
+              onUpdateLayerZ={(layerId, z) =>
+                handleUpdateLayerKeyframe(layerId, currentFrame, () => ({ transform: { z } }))
+              }
+              onUpdateLayer3DRotation={(layerId, rotateX, rotateY) =>
+                handleUpdateLayerKeyframe(layerId, currentFrame, () => ({
+                  transform: { rotateX, rotateY },
+                }))
+              }
             />
           )}
 
@@ -1379,6 +1669,16 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Export Studio Modal */}
+      {exportModalOpen && (
+        <ExportModal
+          scene={scene}
+          currentFrame={currentFrame}
+          onClose={() => setExportModalOpen(false)}
+          onStatusMessage={showToast}
+        />
       )}
 
       {/* Scene Settings Modal */}

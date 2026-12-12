@@ -47,6 +47,7 @@ interface TimelinePanelProps {
   onToggleLayerSolo: (layerId: string) => void;
   onInsertKeyframe: () => void;
   onToggleStopMotionKeyframe: () => void;
+  onToggleShapeTween: () => void;
   onCreateBlankDrawing: () => void;
   onDuplicateDrawing: () => void;
   onExtendExposure: () => void;
@@ -78,6 +79,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onToggleLayerSolo,
   onInsertKeyframe,
   onToggleStopMotionKeyframe,
+  onToggleShapeTween,
   onCreateBlankDrawing,
   onDuplicateDrawing,
   onExtendExposure,
@@ -165,6 +167,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             className="h-7 px-1.5 rounded hover:bg-[#3A3A42] text-[#A1A1AA] hover:text-white text-[11px] whitespace-nowrap"
           >
             Hold
+          </button>
+          <button
+            type="button"
+            onClick={onToggleShapeTween}
+            aria-label="Toggle Shape Morph Tween"
+            title="Adobe Animate Shape Morph Tween between drawings"
+            className="h-7 px-1.5 rounded hover:bg-[#3A3A42] text-[#34D399] hover:text-white text-[11px] whitespace-nowrap"
+          >
+            Shape
           </button>
           <button
             type="button"
@@ -488,8 +499,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     const isNewExp = Boolean(exp) && exp !== prevExp;
                     const kf = kfMap.get(f);
 
-                    // Check if frame is inside an active motion tween span
+                    // Check if frame is inside an active motion or shape tween span
                     let inMotionTween = false;
+                    let inShapeTween = false;
                     for (let i = 0; i < sortedKfFrames.length - 1; i++) {
                       const fStart = sortedKfFrames[i];
                       const fEnd = sortedKfFrames[i + 1];
@@ -497,6 +509,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         const startKf = kfMap.get(fStart);
                         if (startKf && startKf.easing.type !== 'step') {
                           inMotionTween = true;
+                          if (startKf.shapeTween) inShapeTween = true;
                         }
                       }
                     }
@@ -530,11 +543,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                           </span>
                         )}
 
-                        {/* Motion tween connector line */}
+                        {/* Motion / Shape tween connector line */}
                         {inMotionTween && (
                           <span
                             aria-hidden="true"
-                            className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[2px] bg-[#E5A00D]/70"
+                            className={`absolute inset-x-0 top-1/2 -translate-y-1/2 h-[2px] ${
+                              inShapeTween ? 'bg-[#10B981]/85' : 'bg-[#E5A00D]/70'
+                            }`}
                           />
                         )}
 

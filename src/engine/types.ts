@@ -1,6 +1,6 @@
 export type ArtSubLayerId = 'overlay' | 'line' | 'colour' | 'underlay';
 
-export type WorkspaceView = 'camera' | 'drawing' | 'node' | 'xsheet';
+export type WorkspaceView = 'camera' | 'drawing' | 'stage3d' | 'node' | 'xsheet';
 
 export type ToolId =
   | 'select'
@@ -8,6 +8,7 @@ export type ToolId =
   | 'centerline'
   | 'brush'
   | 'pencil'
+  | 'liquify'
   | 'text'
   | 'line'
   | 'rectangle'
@@ -20,6 +21,10 @@ export type ToolId =
   | 'dropper'
   | 'transform'
   | 'bone'
+  | 'curveDeform'
+  | 'envelopeDeform'
+  | 'meshWarp'
+  | 'puppetWarp'
   | 'hand'
   | 'zoom'
   | 'rotateView';
@@ -32,17 +37,38 @@ export type BrushTextureId =
   | 'watercolor'
   | 'airbrush'
   | 'calligraphy'
-  | 'gpen';
+  | 'gpen'
+  | 'oilImpasto'
+  | 'stippleSpray'
+  | 'softRound'
+  | 'technicalPen';
+
+export type LiquifyMode = 'push' | 'twirlCW' | 'twirlCCW' | 'bloat' | 'pucker' | 'smooth';
+export type SymmetryMode = 'off' | 'vertical' | 'horizontal' | 'quad' | 'radial6';
+export type DeformerType =
+  | 'bone'
+  | 'gameBone'
+  | 'shapeAware'
+  | 'curve'
+  | 'envelope'
+  | 'meshWarp'
+  | 'puppetWarp';
 
 export type PaintBucketMode = 'paint' | 'paintUnpainted' | 'repaint' | 'unpaint';
 export type CloseGapLevel = 'none' | 'small' | 'medium' | 'large';
 export type BlendMode = 'source-over' | 'multiply' | 'screen' | 'overlay' | 'lighter';
 export type LayerType = 'drawing' | 'peg' | 'camera' | 'effect' | 'audio';
-export type EffectType = 'blur' | 'shadow' | 'glow' | 'colorScale' | 'transparency';
+export type EffectType = 'blur' | 'shadow' | 'glow' | 'colorScale' | 'transparency' | 'hueSat';
 
 export interface Point2D {
   x: number;
   y: number;
+}
+
+export interface Point3D {
+  x: number;
+  y: number;
+  z: number;
 }
 
 export interface StrokePoint {
@@ -50,7 +76,6 @@ export interface StrokePoint {
   y: number;
   pressure: number; // 0.05 .. 1.0
   timestamp?: number;
-  // Optional Bezier handles for Contour Editor / Pencil curves
   inHandle?: Point2D;
   outHandle?: Point2D;
 }
@@ -59,32 +84,31 @@ export interface ColourPot {
   id: string;
   name: string;
   type: 'solid' | 'linearGradient' | 'radialGradient';
-  color: string; // hex #RRGGBB
-  alpha: number; // 0..1
+  color: string;
+  alpha: number;
   gradientEndColor?: string;
-  gradientAngle?: number; // degrees
+  gradientAngle?: number;
 }
 
 export interface VectorStroke {
   id: string;
   kind: 'brush' | 'pencil' | 'fill' | 'shape' | 'text' | 'gapCloser';
-  colorId: string; // Linked to ColourPot.id (Harmony live palette linking!)
-  fillColorId?: string; // Optional fill pot for closed shapes
+  colorId: string;
+  fillColorId?: string;
   points: StrokePoint[];
   closed?: boolean;
   size: number;
-  minSizeRatio: number; // 0..1 taper
-  opacity: number; // 0..1
+  minSizeRatio: number;
+  opacity: number;
   texture: BrushTextureId;
-  hardness: number; // 0..1
-  calligraphyAngle?: number; // degrees
+  hardness: number;
+  calligraphyAngle?: number;
+  scatter?: number;
   lineCap?: 'round' | 'butt' | 'square';
   lineJoin?: 'round' | 'miter' | 'bevel';
-  // Text specific fields
   text?: string;
   fontFamily?: string;
   fontWeight?: number;
-  // Cached bounding box (optional)
   groupId?: string;
 }
 
@@ -96,7 +120,7 @@ export interface DrawingArtLayers {
 }
 
 export interface DrawingCell {
-  id: string; // e.g., "1", "2", "mouth_A"
+  id: string;
   name: string;
   art: DrawingArtLayers;
 }
@@ -104,13 +128,16 @@ export interface DrawingCell {
 export interface Transform2D {
   x: number;
   y: number;
+  z: number; // 3D Multiplane depth (-500 foreground .. +800 background)
   scaleX: number;
   scaleY: number;
-  rotation: number; // degrees
-  skewX: number; // degrees
+  rotation: number; // Z-roll degrees
+  rotateX: number; // 3D Pitch degrees
+  rotateY: number; // 3D Yaw degrees
+  skewX: number;
   pivotX: number;
   pivotY: number;
-  opacity: number; // 0..1
+  opacity: number;
 }
 
 export interface EasingCurve {
@@ -121,22 +148,68 @@ export interface EasingCurve {
   y2: number;
 }
 
+export interface CurveDeformerNode {
+  id: string;
+  restP0: Point2D;
+  restC0: Point2D;
+  restC1: Point2D;
+  restP1: Point2D;
+  radius: number;
+}
+
+export interface CurveDeformerPose {
+  p0: Point2D;
+  c0: Point2D;
+  c1: Point2D;
+  p1: Point2D;
+}
+
+export interface EnvelopeDeformer {
+  id: string;
+  restPoints: Point2D[];
+  closed: boolean;
+  falloff: number;
+}
+
+export interface MeshWarpGrid {
+  id: string;
+  cols: number;
+  rows: number;
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  restVertices: Point2D[]; // (rows+1) * (cols+1)
+}
+
+export interface PuppetPin {
+  id: string;
+  name: string;
+  restX: number;
+  restY: number;
+  radius: number;
+  stiffness: number; // 0.5 .. 3
+}
+
 export interface Keyframe {
   frame: number;
   transform: Transform2D;
   easing: EasingCurve;
-  boneAngles?: Record<string, number>; // boneId -> animated angle delta (degrees)
+  boneAngles?: Record<string, number>;
+  curvePose?: CurveDeformerPose;
+  envelopePoints?: Point2D[];
+  meshVertices?: Point2D[];
+  puppetPinOffsets?: Record<string, { dx: number; dy: number; rot?: number }>;
+  shapeTween?: boolean; // Adobe Animate vector shape morphing to next drawing!
 }
 
 export interface BoneNode {
   id: string;
   name: string;
   parentId: string | null;
-  x: number; // rest pose root X in stage coordinates
-  y: number; // rest pose root Y in stage coordinates
-  endX: number; // rest pose tip X
-  endY: number; // rest pose tip Y
-  radius: number; // influence falloff radius
+  x: number;
+  y: number;
+  endX: number;
+  endY: number;
+  radius: number;
+  boneKind?: 'bone' | 'gameBone' | 'shapeAware';
 }
 
 export interface LayerEffectConfig {
@@ -152,34 +225,46 @@ export interface LayerEffectConfig {
   greenScale: number;
   blueScale: number;
   alphaScale: number;
+  hueRotate?: number; // -180..180
+  saturate?: number; // 0..2
+  contrast?: number; // 0.5..2
+}
+
+export interface MasterControllerState {
+  enabled: boolean;
+  name: string;
+  targetLayerId: string;
+  x: number; // -1 .. 1 (e.g. Head Turn Left/Right)
+  y: number; // -1 .. 1 (e.g. Tilt / Squash-Stretch)
+  screenPos: Point2D;
 }
 
 export interface StudioLayer {
   id: string;
   name: string;
   type: LayerType;
-  parentId: string | null; // Peg hierarchy parent
+  parentId: string | null;
   visible: boolean;
   locked: boolean;
   solo: boolean;
   collapsed?: boolean;
+  enable3D?: boolean;
   colorTag: string;
   blendMode: BlendMode;
-  // Exposure map: frameNumber (1-based) -> DrawingCell.id (or null for blank)
   exposures: Record<number, string>;
-  // Drawing library for this layer (Drawing Substitution!)
   drawings: Record<string, DrawingCell>;
-  // Keyframe animation track
   keyframes: Keyframe[];
-  // Optional bone deformer chain
+  // Harmony Complete Deformer Suite on this layer:
+  deformerMode?: DeformerType;
   bones: BoneNode[];
-  // Optional effect config (if type === 'effect' or attached layer FX)
+  curveDeformer?: CurveDeformerNode | null;
+  envelopeDeformer?: EnvelopeDeformer | null;
+  meshWarp?: MeshWarpGrid | null;
+  puppetPins?: PuppetPin[];
   effect?: LayerEffectConfig;
-  // Optional audio data (if type === 'audio')
   audioDataUrl?: string;
   audioName?: string;
   audioPeaks?: number[];
-  // Node view coordinates
   nodePos: Point2D;
 }
 
@@ -212,13 +297,15 @@ export interface OnionSkinConfig {
 export interface BrushPreset {
   id: string;
   name: string;
+  category: 'Harmony' | 'Photoshop' | 'Animate';
   texture: BrushTextureId;
   size: number;
   minSizeRatio: number;
-  smoothing: number; // 0..1
+  smoothing: number;
   opacity: number;
   hardness: number;
   calligraphyAngle: number;
+  scatter?: number;
   usePressure: boolean;
 }
 
@@ -230,12 +317,15 @@ export interface ToolConfig {
   brushSize: number;
   minSizeRatio: number;
   smoothing: number;
+  stabilizer: number; // 0 .. 1 (Lazy Nezumi / Animate Pull-String rope stabilizer)
   opacity: number;
   hardness: number;
   texture: BrushTextureId;
   calligraphyAngle: number;
+  scatter: number;
   usePressure: boolean;
   autoFlatten: boolean;
+  symmetry: SymmetryMode;
   pencilSize: number;
   pencilCap: 'round' | 'butt' | 'square';
   shapeFillEnabled: boolean;
@@ -243,29 +333,36 @@ export interface ToolConfig {
   closeGapLevel: CloseGapLevel;
   paintUsesLineArt: boolean;
   eraserSize: number;
+  liquifyMode: LiquifyMode;
+  liquifyRadius: number;
+  liquifyStrength: number; // 0.05 .. 1.0
   textContent: string;
   textFontSize: number;
   boneMode: 'setup' | 'pose';
+  boneKind: 'bone' | 'gameBone' | 'shapeAware';
+  puppetMode: 'addPin' | 'posePin';
 }
 
 export interface StageViewSettings {
   zoom: number;
   panX: number;
   panY: number;
-  rotation: number; // desk rotation in degrees
+  rotation: number;
   showGrid: boolean;
   showSafeAreas: boolean;
-  showStrokes: boolean; // Harmony 'K' hotkey (reveals invisible strokes & gap closers)
-  lightTable: boolean; // dims non-active layers
+  showStrokes: boolean;
+  lightTable: boolean;
   cameraMask: boolean;
   checkerboardBg: boolean;
   renderAntialiasing: boolean;
+  focalLength: number; // 3D camera perspective focal length (px)
 }
 
 export interface LibraryTemplate {
   id: string;
   name: string;
   category: 'Character' | 'Mouth' | 'Prop' | 'FX';
+  phoneme?: string;
   strokes: VectorStroke[];
 }
 
@@ -282,14 +379,18 @@ export interface AnimationScene {
   systemNodes: SystemNode[];
   connections: NodeConnection[];
   library: LibraryTemplate[];
+  masterController?: MasterControllerState;
 }
 
 export const DEFAULT_TRANSFORM: Transform2D = {
   x: 0,
   y: 0,
+  z: 0,
   scaleX: 1,
   scaleY: 1,
   rotation: 0,
+  rotateX: 0,
+  rotateY: 0,
   skewX: 0,
   pivotX: 0,
   pivotY: 0,
@@ -308,6 +409,7 @@ export const STUDIO_BRUSH_PRESETS: BrushPreset[] = [
   {
     id: 'solid-ink',
     name: 'Solid Ink',
+    category: 'Harmony',
     texture: 'solid',
     size: 8,
     minSizeRatio: 0.2,
@@ -320,6 +422,7 @@ export const STUDIO_BRUSH_PRESETS: BrushPreset[] = [
   {
     id: 'gpen-manga',
     name: 'G-Pen Taper',
+    category: 'Harmony',
     texture: 'gpen',
     size: 10,
     minSizeRatio: 0.08,
@@ -330,8 +433,22 @@ export const STUDIO_BRUSH_PRESETS: BrushPreset[] = [
     usePressure: true,
   },
   {
+    id: 'technical-pen',
+    name: 'Fluid Cleanup Pen',
+    category: 'Animate',
+    texture: 'technicalPen',
+    size: 6,
+    minSizeRatio: 0.65,
+    smoothing: 0.8,
+    opacity: 1,
+    hardness: 1,
+    calligraphyAngle: 0,
+    usePressure: true,
+  },
+  {
     id: 'rough-pencil',
     name: '2B Rough Pencil',
+    category: 'Harmony',
     texture: 'pencilGrain',
     size: 7,
     minSizeRatio: 0.35,
@@ -344,6 +461,7 @@ export const STUDIO_BRUSH_PRESETS: BrushPreset[] = [
   {
     id: 'charcoal-stick',
     name: 'Charcoal Grain',
+    category: 'Harmony',
     texture: 'charcoal',
     size: 20,
     minSizeRatio: 0.45,
@@ -356,6 +474,7 @@ export const STUDIO_BRUSH_PRESETS: BrushPreset[] = [
   {
     id: 'dry-bristle',
     name: 'Dry Bristle',
+    category: 'Photoshop',
     texture: 'dryBristle',
     size: 16,
     minSizeRatio: 0.25,
@@ -366,8 +485,22 @@ export const STUDIO_BRUSH_PRESETS: BrushPreset[] = [
     usePressure: true,
   },
   {
+    id: 'oil-impasto',
+    name: 'Oil Impasto Paint',
+    category: 'Photoshop',
+    texture: 'oilImpasto',
+    size: 24,
+    minSizeRatio: 0.4,
+    smoothing: 0.4,
+    opacity: 0.92,
+    hardness: 0.75,
+    calligraphyAngle: 0,
+    usePressure: true,
+  },
+  {
     id: 'watercolor-wash',
     name: 'Watercolor Wash',
+    category: 'Photoshop',
     texture: 'watercolor',
     size: 28,
     minSizeRatio: 0.5,
@@ -378,20 +511,49 @@ export const STUDIO_BRUSH_PRESETS: BrushPreset[] = [
     usePressure: true,
   },
   {
+    id: 'soft-round',
+    name: 'PS Soft Round',
+    category: 'Photoshop',
+    texture: 'softRound',
+    size: 32,
+    minSizeRatio: 0.55,
+    smoothing: 0.5,
+    opacity: 0.55,
+    hardness: 0.25,
+    calligraphyAngle: 0,
+    usePressure: true,
+  },
+  {
     id: 'soft-airbrush',
     name: 'Soft Airbrush',
+    category: 'Photoshop',
     texture: 'airbrush',
-    size: 36,
+    size: 40,
     minSizeRatio: 0.6,
     smoothing: 0.5,
-    opacity: 0.38,
-    hardness: 0.15,
+    opacity: 0.35,
+    hardness: 0.12,
     calligraphyAngle: 0,
+    usePressure: true,
+  },
+  {
+    id: 'stipple-spray',
+    name: 'Stipple Scatter',
+    category: 'Photoshop',
+    texture: 'stippleSpray',
+    size: 26,
+    minSizeRatio: 0.5,
+    smoothing: 0.3,
+    opacity: 0.85,
+    hardness: 0.9,
+    calligraphyAngle: 0,
+    scatter: 0.65,
     usePressure: true,
   },
   {
     id: 'flat-calligraphy',
     name: 'Calligraphy Chisel',
+    category: 'Harmony',
     texture: 'calligraphy',
     size: 18,
     minSizeRatio: 0.18,

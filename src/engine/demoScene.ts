@@ -493,6 +493,103 @@ function buildStageBackdropCell(): DrawingCell {
   };
 }
 
+function buildForegroundFoliageCell(): DrawingCell {
+  const leftBush = makeEllipsePoints(125, 675, 165, 86, 22);
+  const rightBush = makeEllipsePoints(1155, 682, 175, 92, 22);
+  const leftBlade: StrokePoint[] = [
+    { x: 185, y: 710, pressure: 0.7 },
+    { x: 215, y: 590, pressure: 0.9 },
+    { x: 245, y: 710, pressure: 0.7 },
+  ];
+  const rightBlade: StrokePoint[] = [
+    { x: 1035, y: 712, pressure: 0.7 },
+    { x: 1068, y: 585, pressure: 0.9 },
+    { x: 1098, y: 712, pressure: 0.7 },
+  ];
+  return {
+    id: '1',
+    name: 'FG_Foliage_1',
+    art: {
+      overlay: [],
+      line: [
+        {
+          id: 'fg_blade_l_ink',
+          kind: 'brush',
+          colorId: 'pot-ink',
+          points: leftBlade,
+          size: 5,
+          minSizeRatio: 0.25,
+          opacity: 0.85,
+          texture: 'gpen',
+          hardness: 1,
+        },
+        {
+          id: 'fg_blade_r_ink',
+          kind: 'brush',
+          colorId: 'pot-ink',
+          points: rightBlade,
+          size: 5,
+          minSizeRatio: 0.25,
+          opacity: 0.85,
+          texture: 'gpen',
+          hardness: 1,
+        },
+      ],
+      colour: [
+        {
+          id: 'fg_bush_l_fill',
+          kind: 'fill',
+          colorId: 'pot-emerald',
+          points: leftBush,
+          closed: true,
+          size: 1,
+          minSizeRatio: 1,
+          opacity: 0.9,
+          texture: 'solid',
+          hardness: 1,
+        },
+        {
+          id: 'fg_bush_r_fill',
+          kind: 'fill',
+          colorId: 'pot-emerald',
+          points: rightBush,
+          closed: true,
+          size: 1,
+          minSizeRatio: 1,
+          opacity: 0.9,
+          texture: 'solid',
+          hardness: 1,
+        },
+        {
+          id: 'fg_blade_l_fill',
+          kind: 'fill',
+          colorId: 'pot-teal',
+          points: leftBlade,
+          closed: true,
+          size: 1,
+          minSizeRatio: 1,
+          opacity: 0.9,
+          texture: 'solid',
+          hardness: 1,
+        },
+        {
+          id: 'fg_blade_r_fill',
+          kind: 'fill',
+          colorId: 'pot-teal',
+          points: rightBlade,
+          closed: true,
+          size: 1,
+          minSizeRatio: 1,
+          opacity: 0.9,
+          texture: 'solid',
+          hardness: 1,
+        },
+      ],
+      underlay: [],
+    },
+  };
+}
+
 export const DEFAULT_PALETTE: ColourPot[] = [
   { id: 'pot-ink', name: 'Ink Line', type: 'solid', color: '#1E1B24', alpha: 1 },
   {
@@ -527,6 +624,121 @@ export const DEFAULT_PALETTE: ColourPot[] = [
 
 export const DEFAULT_LIBRARY_TEMPLATES: LibraryTemplate[] = [
   {
+    id: 'tpl-mouth-a',
+    name: 'Phoneme A (Open)',
+    category: 'Mouth',
+    phoneme: 'A',
+    strokes: [
+      {
+        id: 'tpl_mouth_a',
+        kind: 'fill',
+        colorId: 'pot-blush',
+        closed: true,
+        size: 1,
+        minSizeRatio: 1,
+        opacity: 1,
+        texture: 'solid',
+        hardness: 1,
+        points: makeEllipsePoints(640, 388, 22, 16, 18),
+      },
+      {
+        id: 'tpl_mouth_a_line',
+        kind: 'brush',
+        colorId: 'pot-ink',
+        closed: true,
+        size: 5,
+        minSizeRatio: 0.4,
+        opacity: 1,
+        texture: 'gpen',
+        hardness: 1,
+        points: makeEllipsePoints(640, 388, 22, 16, 18),
+      },
+    ],
+  },
+  {
+    id: 'tpl-mouth-e',
+    name: 'Phoneme E (Wide)',
+    category: 'Mouth',
+    phoneme: 'E',
+    strokes: [
+      {
+        id: 'tpl_mouth_e_fill',
+        kind: 'fill',
+        colorId: 'pot-white',
+        closed: true,
+        size: 1,
+        minSizeRatio: 1,
+        opacity: 1,
+        texture: 'solid',
+        hardness: 1,
+        points: makeEllipsePoints(640, 388, 26, 9, 18),
+      },
+      {
+        id: 'tpl_mouth_e_line',
+        kind: 'brush',
+        colorId: 'pot-ink',
+        closed: true,
+        size: 5,
+        minSizeRatio: 0.4,
+        opacity: 1,
+        texture: 'gpen',
+        hardness: 1,
+        points: makeEllipsePoints(640, 388, 26, 9, 18),
+      },
+    ],
+  },
+  {
+    id: 'tpl-mouth-o',
+    name: 'Phoneme O (Round)',
+    category: 'Mouth',
+    phoneme: 'O',
+    strokes: [
+      {
+        id: 'tpl_mouth_o_fill',
+        kind: 'fill',
+        colorId: 'pot-blush',
+        closed: true,
+        size: 1,
+        minSizeRatio: 1,
+        opacity: 1,
+        texture: 'solid',
+        hardness: 1,
+        points: makeEllipsePoints(640, 390, 12, 15, 18),
+      },
+      {
+        id: 'tpl_mouth_o_line',
+        kind: 'brush',
+        colorId: 'pot-ink',
+        closed: true,
+        size: 5,
+        minSizeRatio: 0.4,
+        opacity: 1,
+        texture: 'gpen',
+        hardness: 1,
+        points: makeEllipsePoints(640, 390, 12, 15, 18),
+      },
+    ],
+  },
+  {
+    id: 'tpl-mouth-m',
+    name: 'Phoneme M (Closed)',
+    category: 'Mouth',
+    phoneme: 'M',
+    strokes: [
+      {
+        id: 'tpl_mouth_m_line',
+        kind: 'brush',
+        colorId: 'pot-ink',
+        size: 5.5,
+        minSizeRatio: 0.35,
+        opacity: 1,
+        texture: 'gpen',
+        hardness: 1,
+        points: makeArcPoints(640, 386, 20, 6, 12, 168, 12),
+      },
+    ],
+  },
+  {
     id: 'tpl-star',
     name: 'Action Spark',
     category: 'FX',
@@ -551,37 +763,6 @@ export const DEFAULT_LIBRARY_TEMPLATES: LibraryTemplate[] = [
           { x: 590, y: 256, pressure: 1 },
           { x: 626, y: 245, pressure: 1 },
         ],
-      },
-    ],
-  },
-  {
-    id: 'tpl-mouth-open',
-    name: 'Mouth Open (A)',
-    category: 'Mouth',
-    strokes: [
-      {
-        id: 'tpl_mouth_a',
-        kind: 'fill',
-        colorId: 'pot-blush',
-        closed: true,
-        size: 1,
-        minSizeRatio: 1,
-        opacity: 1,
-        texture: 'solid',
-        hardness: 1,
-        points: makeEllipsePoints(640, 385, 22, 16, 18),
-      },
-      {
-        id: 'tpl_mouth_a_line',
-        kind: 'brush',
-        colorId: 'pot-ink',
-        closed: true,
-        size: 5,
-        minSizeRatio: 0.4,
-        opacity: 1,
-        texture: 'gpen',
-        hardness: 1,
-        points: makeEllipsePoints(640, 385, 22, 16, 18),
       },
     ],
   },
@@ -633,6 +814,26 @@ export function createDemoScene(): AnimationScene {
   const foxSquash = buildFoxBodyCell('2', 'Squash', 1.12, 0.88);
   const foxStretch = buildFoxBodyCell('3', 'Stretch', 0.92, 1.1);
 
+  const fgFoliageLayer: StudioLayer = {
+    id: 'layer-fg-foliage',
+    name: 'FG_Foliage_3D',
+    type: 'drawing',
+    parentId: null,
+    visible: true,
+    locked: false,
+    solo: false,
+    enable3D: true,
+    colorTag: '#10B981',
+    blendMode: 'source-over',
+    exposures: fillExposures(totalFrames, () => '1'),
+    drawings: { '1': buildForegroundFoliageCell() },
+    keyframes: [
+      { frame: 1, transform: { ...DEFAULT_TRANSFORM, z: -150 }, easing: { ...DEFAULT_EASING } },
+    ],
+    bones: [],
+    nodePos: { x: 40, y: 185 },
+  };
+
   const masterPeg: StudioLayer = {
     id: 'layer-peg-master',
     name: 'Fox_Master-P',
@@ -642,16 +843,17 @@ export function createDemoScene(): AnimationScene {
     locked: false,
     solo: false,
     collapsed: false,
+    enable3D: true,
     colorTag: '#22C55E',
     blendMode: 'source-over',
     exposures: {},
     drawings: {},
     keyframes: [
-      { frame: 1, transform: { ...DEFAULT_TRANSFORM, x: 0, y: 12, pivotX: 640, pivotY: 460 }, easing: { ...DEFAULT_EASING } },
-      { frame: 5, transform: { ...DEFAULT_TRANSFORM, x: 0, y: 26, pivotX: 640, pivotY: 460 }, easing: { type: 'easeOut', x1: 0, y1: 0, x2: 0.58, y2: 1 } },
-      { frame: 12, transform: { ...DEFAULT_TRANSFORM, x: 0, y: -62, rotation: -3, pivotX: 640, pivotY: 460 }, easing: { type: 'easeIn', x1: 0.42, y1: 0, x2: 1, y2: 1 } },
-      { frame: 19, transform: { ...DEFAULT_TRANSFORM, x: 0, y: 26, pivotX: 640, pivotY: 460 }, easing: { ...DEFAULT_EASING } },
-      { frame: 24, transform: { ...DEFAULT_TRANSFORM, x: 0, y: 12, pivotX: 640, pivotY: 460 }, easing: { ...DEFAULT_EASING } },
+      { frame: 1, transform: { ...DEFAULT_TRANSFORM, x: 0, y: 12, z: 0, pivotX: 640, pivotY: 460 }, easing: { ...DEFAULT_EASING } },
+      { frame: 5, transform: { ...DEFAULT_TRANSFORM, x: 0, y: 26, z: 0, pivotX: 640, pivotY: 460 }, easing: { type: 'easeOut', x1: 0, y1: 0, x2: 0.58, y2: 1 } },
+      { frame: 12, transform: { ...DEFAULT_TRANSFORM, x: 0, y: -62, z: -20, rotation: -3, pivotX: 640, pivotY: 460 }, easing: { type: 'easeIn', x1: 0.42, y1: 0, x2: 1, y2: 1 } },
+      { frame: 19, transform: { ...DEFAULT_TRANSFORM, x: 0, y: 26, z: 0, pivotX: 640, pivotY: 460 }, easing: { ...DEFAULT_EASING } },
+      { frame: 24, transform: { ...DEFAULT_TRANSFORM, x: 0, y: 12, z: 0, pivotX: 640, pivotY: 460 }, easing: { ...DEFAULT_EASING } },
     ],
     bones: [],
     nodePos: { x: 240, y: 60 },
@@ -665,6 +867,7 @@ export function createDemoScene(): AnimationScene {
     visible: true,
     locked: false,
     solo: false,
+    enable3D: true,
     colorTag: '#3B82F6',
     blendMode: 'source-over',
     exposures: fillExposures(totalFrames, (f) => {
@@ -678,9 +881,9 @@ export function createDemoScene(): AnimationScene {
       '2': foxSquash,
       '3': foxStretch,
     },
-    keyframes: [{ frame: 1, transform: { ...DEFAULT_TRANSFORM }, easing: { ...DEFAULT_EASING } }],
+    keyframes: [{ frame: 1, transform: { ...DEFAULT_TRANSFORM, z: 0 }, easing: { ...DEFAULT_EASING } }],
     bones: [],
-    nodePos: { x: 140, y: 185 },
+    nodePos: { x: 185, y: 185 },
   };
 
   const tailLayer: StudioLayer = {
@@ -691,20 +894,22 @@ export function createDemoScene(): AnimationScene {
     visible: true,
     locked: false,
     solo: false,
+    enable3D: true,
+    deformerMode: 'shapeAware',
     colorTag: '#F59E0B',
     blendMode: 'source-over',
     exposures: fillExposures(totalFrames, () => '1'),
     drawings: { '1': buildTailCell() },
     bones: [
-      { id: 'bone-tail-root', name: 'Tail_Root', parentId: null, x: 702, y: 458, endX: 785, endY: 405, radius: 130 },
-      { id: 'bone-tail-tip', name: 'Tail_Tip', parentId: 'bone-tail-root', x: 785, y: 405, endX: 858, endY: 344, radius: 110 },
+      { id: 'bone-tail-root', name: 'Tail_Root', parentId: null, x: 702, y: 458, endX: 785, endY: 405, radius: 130, boneKind: 'shapeAware' },
+      { id: 'bone-tail-tip', name: 'Tail_Tip', parentId: 'bone-tail-root', x: 785, y: 405, endX: 858, endY: 344, radius: 110, boneKind: 'shapeAware' },
     ],
     keyframes: [
-      { frame: 1, transform: { ...DEFAULT_TRANSFORM }, easing: { ...DEFAULT_EASING }, boneAngles: { 'bone-tail-root': -8, 'bone-tail-tip': -10 } },
-      { frame: 12, transform: { ...DEFAULT_TRANSFORM }, easing: { ...DEFAULT_EASING }, boneAngles: { 'bone-tail-root': 16, 'bone-tail-tip': 20 } },
-      { frame: 24, transform: { ...DEFAULT_TRANSFORM }, easing: { ...DEFAULT_EASING }, boneAngles: { 'bone-tail-root': -8, 'bone-tail-tip': -10 } },
+      { frame: 1, transform: { ...DEFAULT_TRANSFORM, z: 6 }, easing: { ...DEFAULT_EASING }, boneAngles: { 'bone-tail-root': -8, 'bone-tail-tip': -10 } },
+      { frame: 12, transform: { ...DEFAULT_TRANSFORM, z: 6 }, easing: { ...DEFAULT_EASING }, boneAngles: { 'bone-tail-root': 16, 'bone-tail-tip': 20 } },
+      { frame: 24, transform: { ...DEFAULT_TRANSFORM, z: 6 }, easing: { ...DEFAULT_EASING }, boneAngles: { 'bone-tail-root': -8, 'bone-tail-tip': -10 } },
     ],
-    nodePos: { x: 350, y: 185 },
+    nodePos: { x: 365, y: 185 },
   };
 
   const shadowLayer: StudioLayer = {
@@ -715,6 +920,7 @@ export function createDemoScene(): AnimationScene {
     visible: true,
     locked: false,
     solo: false,
+    enable3D: true,
     colorTag: '#A855F7',
     blendMode: 'multiply',
     exposures: fillExposures(totalFrames, () => '1'),
@@ -734,9 +940,9 @@ export function createDemoScene(): AnimationScene {
       alphaScale: 0.7,
     },
     keyframes: [
-      { frame: 1, transform: { ...DEFAULT_TRANSFORM, scaleX: 1, scaleY: 1, pivotX: 640, pivotY: 540 }, easing: { ...DEFAULT_EASING } },
-      { frame: 12, transform: { ...DEFAULT_TRANSFORM, scaleX: 0.68, scaleY: 0.68, opacity: 0.55, pivotX: 640, pivotY: 540 }, easing: { ...DEFAULT_EASING } },
-      { frame: 24, transform: { ...DEFAULT_TRANSFORM, scaleX: 1, scaleY: 1, pivotX: 640, pivotY: 540 }, easing: { ...DEFAULT_EASING } },
+      { frame: 1, transform: { ...DEFAULT_TRANSFORM, z: 24, scaleX: 1, scaleY: 1, pivotX: 640, pivotY: 540 }, easing: { ...DEFAULT_EASING } },
+      { frame: 12, transform: { ...DEFAULT_TRANSFORM, z: 24, scaleX: 0.68, scaleY: 0.68, opacity: 0.55, pivotX: 640, pivotY: 540 }, easing: { ...DEFAULT_EASING } },
+      { frame: 24, transform: { ...DEFAULT_TRANSFORM, z: 24, scaleX: 1, scaleY: 1, pivotX: 640, pivotY: 540 }, easing: { ...DEFAULT_EASING } },
     ],
     bones: [],
     nodePos: { x: 560, y: 185 },
@@ -750,13 +956,16 @@ export function createDemoScene(): AnimationScene {
     visible: true,
     locked: true,
     solo: false,
+    enable3D: true,
     colorTag: '#64748B',
     blendMode: 'source-over',
     exposures: fillExposures(totalFrames, () => '1'),
     drawings: { '1': buildStageBackdropCell() },
-    keyframes: [{ frame: 1, transform: { ...DEFAULT_TRANSFORM }, easing: { ...DEFAULT_EASING } }],
+    keyframes: [
+      { frame: 1, transform: { ...DEFAULT_TRANSFORM, z: 320, scaleX: 1.38, scaleY: 1.38 }, easing: { ...DEFAULT_EASING } },
+    ],
     bones: [],
-    nodePos: { x: 770, y: 185 },
+    nodePos: { x: 750, y: 185 },
   };
 
   const cameraLayer: StudioLayer = {
@@ -785,23 +994,32 @@ export function createDemoScene(): AnimationScene {
     totalFrames,
     backgroundColor: '#FFFFFF',
     palette: DEFAULT_PALETTE,
-    layers: [masterPeg, bodyLayer, tailLayer, shadowLayer, backdropLayer, cameraLayer],
+    layers: [fgFoliageLayer, masterPeg, bodyLayer, tailLayer, shadowLayer, backdropLayer, cameraLayer],
     systemNodes: [
       { id: 'sys-composite', kind: 'composite', name: 'Composite', pos: { x: 430, y: 340 } },
       { id: 'sys-display', kind: 'display', name: 'Display', pos: { x: 330, y: 455 } },
       { id: 'sys-write', kind: 'write', name: 'Write', pos: { x: 540, y: 455 } },
     ],
     connections: [
+      { id: 'c0', fromNodeId: 'layer-fg-foliage', toNodeId: 'sys-composite', portIndex: 0 },
       { id: 'c1', fromNodeId: 'layer-peg-master', toNodeId: 'layer-fox-body', portIndex: 0 },
       { id: 'c2', fromNodeId: 'layer-peg-master', toNodeId: 'layer-fox-tail', portIndex: 0 },
-      { id: 'c3', fromNodeId: 'layer-fox-body', toNodeId: 'sys-composite', portIndex: 0 },
-      { id: 'c4', fromNodeId: 'layer-fox-tail', toNodeId: 'sys-composite', portIndex: 1 },
-      { id: 'c5', fromNodeId: 'layer-shadow', toNodeId: 'sys-composite', portIndex: 2 },
-      { id: 'c6', fromNodeId: 'layer-bg', toNodeId: 'sys-composite', portIndex: 3 },
+      { id: 'c3', fromNodeId: 'layer-fox-body', toNodeId: 'sys-composite', portIndex: 1 },
+      { id: 'c4', fromNodeId: 'layer-fox-tail', toNodeId: 'sys-composite', portIndex: 2 },
+      { id: 'c5', fromNodeId: 'layer-shadow', toNodeId: 'sys-composite', portIndex: 3 },
+      { id: 'c6', fromNodeId: 'layer-bg', toNodeId: 'sys-composite', portIndex: 4 },
       { id: 'c7', fromNodeId: 'sys-composite', toNodeId: 'sys-display', portIndex: 0 },
       { id: 'c8', fromNodeId: 'sys-composite', toNodeId: 'sys-write', portIndex: 0 },
     ],
     library: DEFAULT_LIBRARY_TEMPLATES,
+    masterController: {
+      enabled: false,
+      name: 'Fox_Rig_XY',
+      targetLayerId: 'layer-fox-tail',
+      x: 0,
+      y: 0,
+      screenPos: { x: 14, y: 14 },
+    },
   };
 }
 

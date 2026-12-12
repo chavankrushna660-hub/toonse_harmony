@@ -1,10 +1,13 @@
 import React from 'react';
 import {
+  Activity,
   Bone,
   Brush,
   Circle,
   Eraser,
+  Grid2X2,
   Hand,
+  Hexagon,
   Lasso,
   Minus,
   MousePointer2,
@@ -12,11 +15,13 @@ import {
   PaintBucket,
   PenTool,
   Pencil,
+  Pin,
   Pipette,
   RotateCw,
   Spline,
   Square,
   Type,
+  Waves,
   Waypoints,
   Wrench,
   ZoomIn,
@@ -46,6 +51,7 @@ export const HARMONY_TOOLS: ToolDescriptor[] = [
 
   { id: 'brush', label: 'Vector Brush', shortLabel: 'Brush', hotkey: 'B', group: 'draw', icon: Brush },
   { id: 'pencil', label: 'Pencil', shortLabel: 'Pencil', hotkey: 'P', group: 'draw', icon: Pencil },
+  { id: 'liquify', label: 'Liquify Brush', shortLabel: 'Liquify', hotkey: 'Q', group: 'draw', icon: Waves },
   { id: 'eraser', label: 'Eraser', shortLabel: 'Eraser', hotkey: 'E', group: 'draw', icon: Eraser },
   { id: 'text', label: 'Text', shortLabel: 'Text', hotkey: 'T', group: 'draw', icon: Type },
 
@@ -59,7 +65,11 @@ export const HARMONY_TOOLS: ToolDescriptor[] = [
   { id: 'dropper', label: 'Dropper', shortLabel: 'Dropper', hotkey: 'I', group: 'paint', icon: Pipette },
 
   { id: 'transform', label: 'Transform Peg', shortLabel: 'Transform', hotkey: 'Shift+T', group: 'rig', icon: Move },
-  { id: 'bone', label: 'Bone Deformer', shortLabel: 'Bone Rig', hotkey: 'D', group: 'rig', icon: Bone },
+  { id: 'bone', label: 'Bone / Shape-Aware Rig', shortLabel: 'Bone Rig', hotkey: 'D', group: 'rig', icon: Bone },
+  { id: 'curveDeform', label: 'Curve Deformer', shortLabel: 'Curve', hotkey: 'Shift+C', group: 'rig', icon: Activity },
+  { id: 'envelopeDeform', label: 'Envelope Deformer', shortLabel: 'Envelope', hotkey: 'Shift+E', group: 'rig', icon: Hexagon },
+  { id: 'meshWarp', label: 'Mesh Warp Grid', shortLabel: 'Mesh', hotkey: 'M', group: 'rig', icon: Grid2X2 },
+  { id: 'puppetWarp', label: 'Puppet Warp Pins', shortLabel: 'Puppet', hotkey: 'Shift+P', group: 'rig', icon: Pin },
 
   { id: 'hand', label: 'Hand Pan', shortLabel: 'Hand', hotkey: 'H', group: 'view', icon: Hand },
   { id: 'zoom', label: 'Zoom View', shortLabel: 'Zoom', hotkey: 'Z', group: 'view', icon: ZoomIn },
@@ -95,7 +105,7 @@ export const ToolDock: React.FC<ToolDockProps> = ({
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
-              <span className="truncate max-w-full leading-none">{tool.shortLabel}</span>
+              <span className="truncate max-w-full leading-tight">{tool.shortLabel}</span>
             </button>
           );
         })}

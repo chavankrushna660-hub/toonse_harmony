@@ -132,9 +132,12 @@ export function interpolateTransform(a: Transform2D, b: Transform2D, t: number):
   return {
     x: lerp(a.x, b.x, t),
     y: lerp(a.y, b.y, t),
+    z: lerp(a.z || 0, b.z || 0, t),
     scaleX: lerp(a.scaleX, b.scaleX, t),
     scaleY: lerp(a.scaleY, b.scaleY, t),
     rotation: lerp(a.rotation, b.rotation, t),
+    rotateX: lerp(a.rotateX || 0, b.rotateX || 0, t),
+    rotateY: lerp(a.rotateY || 0, b.rotateY || 0, t),
     skewX: lerp(a.skewX, b.skewX, t),
     pivotX: lerp(a.pivotX, b.pivotX, t),
     pivotY: lerp(a.pivotY, b.pivotY, t),

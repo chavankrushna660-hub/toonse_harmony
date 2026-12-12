@@ -10,6 +10,10 @@ import {
   Sun,
 } from 'lucide-react';
 import {
+  interpolateDeformerKeyframes,
+} from '../engine/deformers';
+import { applyLiquifyToStrokes } from '../engine/liquify';
+import {
   applyMatrix,
   cutStrokesByLasso,
   eraseStrokeWithCircle,
@@ -30,12 +34,16 @@ import {
   ArtSubLayerId,
   BoneNode,
   ColourPot,
+  CurveDeformerPose,
   DrawingCell,
+  MasterControllerState,
   OnionSkinConfig,
   Point2D,
+  PuppetPin,
   StageViewSettings,
   StrokePoint,
   StudioLayer,
+  SymmetryMode,
   ToolConfig,
   Transform2D,
   VectorStroke,
@@ -70,6 +78,19 @@ interface StageCanvasProps {
     }
   ) => void;
   onAddBoneToLayer: (layerId: string, bone: BoneNode) => void;
+  onUpdateDeformerKeyframe: (
+    layerId: string,
+    frame: number,
+    patch: {
+      curvePose?: CurveDeformerPose;
+      envelopePoints?: Point2D[];
+      meshVertices?: Point2D[];
+      puppetPinOffsets?: Record<string, { dx: number; dy: number; rot?: number }>;
+    }
+  ) => void;
+  onInitLayerDeformer: (layerId: string, kind: 'curve' | 'envelope' | 'mesh', gridSize?: number) => void;
+  onAddPuppetPin: (layerId: string, pin: PuppetPin) => void;
+  onUpdateMasterController: (patch: Partial<MasterControllerState>) => void;
   onPickColorFromCanvas: (hex: string) => void;
   onCreateColourArtFromLineArt: () => void;
   onUndo: () => void;
@@ -94,6 +115,66 @@ function rgbToHex(r: number, g: number, b: number): string {
   );
 }
 
+function buildSymmetryStrokeCopies(
+  stroke: VectorStroke,
+  symmetry: SymmetryMode,
+  cx: number,
+  cy: number
+): VectorStroke[] {
+  if (symmetry === 'off') return [stroke];
+  const mirrorPts = (fn: (x: number, y: number) => Point2D): StrokePoint[] =>
+    stroke.points.map((p) => {
+      const m = fn(p.x, p.y);
+      return {
+        ...p,
+        x: m.x,
+        y: m.y,
+        inHandle: p.inHandle ? fn(p.inHandle.x, p.inHandle.y) : undefined,
+        outHandle: p.outHandle ? fn(p.outHandle.x, p.outHandle.y) : undefined,
+      };
+    });
+
+  const out: VectorStroke[] = [stroke];
+  if (symmetry === 'vertical' || symmetry === 'quad') {
+    out.push({
+      ...stroke,
+      id: `${stroke.id}_symV`,
+      points: mirrorPts((x, y) => ({ x: cx * 2 - x, y })),
+    });
+  }
+  if (symmetry === 'horizontal' || symmetry === 'quad') {
+    out.push({
+      ...stroke,
+      id: `${stroke.id}_symH`,
+      points: mirrorPts((x, y) => ({ x, y: cy * 2 - y })),
+    });
+  }
+  if (symmetry === 'quad') {
+    out.push({
+      ...stroke,
+      id: `${stroke.id}_symQ`,
+      points: mirrorPts((x, y) => ({ x: cx * 2 - x, y: cy * 2 - y })),
+    });
+  }
+  if (symmetry === 'radial6') {
+    for (let k = 1; k < 6; k++) {
+      const ang = (k * Math.PI * 2) / 6;
+      const cos = Math.cos(ang);
+      const sin = Math.sin(ang);
+      out.push({
+        ...stroke,
+        id: `${stroke.id}_rad${k}`,
+        points: mirrorPts((x, y) => {
+          const dx = x - cx;
+          const dy = y - cy;
+          return { x: cx + dx * cos - dy * sin, y: cy + dx * sin + dy * cos };
+        }),
+      });
+    }
+  }
+  return out;
+}
+
 export const StageCanvas: React.FC<StageCanvasProps> = ({
   scene,
   currentFrame,
@@ -111,6 +192,10 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
   onCommitDrawingMutation,
   onUpdateLayerKeyframe,
   onAddBoneToLayer,
+  onUpdateDeformerKeyframe,
+  onInitLayerDeformer,
+  onAddPuppetPin,
+  onUpdateMasterController,
   onPickColorFromCanvas,
   onCreateColourArtFromLineArt,
   onUndo,
@@ -130,6 +215,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
   } | null>(null);
   const [cursorPos, setCursorPos] = useState<Point2D | null>(null);
   const [contourPointIndex, setContourPointIndex] = useState<number | null>(null);
+  const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [boneDraft, setBoneDraft] = useState<{
     x: number;
     y: number;
@@ -162,6 +248,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     | { kind: 'draw'; stroke: VectorStroke; lastPt: Point2D; lastTime: number }
     | { kind: 'shape'; stroke: VectorStroke; start: Point2D }
     | { kind: 'erase'; lastPt: Point2D }
+    | { kind: 'liquify'; lastPt: Point2D }
     | { kind: 'cutter'; pts: Point2D[] }
     | { kind: 'pan'; startX: number; startY: number; initPanX: number; initPanY: number }
     | { kind: 'zoom'; startY: number; initZoom: number }
@@ -185,6 +272,16 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
         rootPos: Point2D;
         startAngle: number;
         initBoneAngle: number;
+      }
+    | { kind: 'curveDrag'; handle: 'p0' | 'c0' | 'c1' | 'p1'; basePose: CurveDeformerPose }
+    | { kind: 'envelopeDrag'; idx: number; basePts: Point2D[] }
+    | { kind: 'meshDrag'; idx: number; baseVerts: Point2D[] }
+    | {
+        kind: 'puppetDrag';
+        pinId: string;
+        restX: number;
+        restY: number;
+        baseOffsets: Record<string, { dx: number; dy: number; rot?: number }>;
       }
   >(null);
 
@@ -221,11 +318,13 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const cursorRadius =
-      toolConfig.activeTool === 'eraser'
-        ? toolConfig.eraserSize * 0.5
-        : toolConfig.activeTool === 'pencil'
-          ? toolConfig.pencilSize * 0.5
-          : toolConfig.brushSize * 0.5;
+      toolConfig.activeTool === 'liquify'
+        ? toolConfig.liquifyRadius
+        : toolConfig.activeTool === 'eraser'
+          ? toolConfig.eraserSize * 0.5
+          : toolConfig.activeTool === 'pencil'
+            ? toolConfig.pencilSize * 0.5
+            : toolConfig.brushSize * 0.5;
 
     renderInteractiveStage(canvas, scene, currentFrame, workspaceView, viewSettings, onionSkin, {
       activeLayerId,
@@ -240,6 +339,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       cursorRadius,
       selectedBoneId,
       boneDraft,
+      symmetry: toolConfig.symmetry,
+      selectedPinId,
     });
   }, [
     scene,
@@ -256,6 +357,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     marqueeBox,
     cursorPos,
     selectedBoneId,
+    selectedPinId,
     boneDraft,
   ]);
 
@@ -452,6 +554,169 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
         };
       } else {
         onSelectBone(null);
+      }
+      return;
+    }
+
+    // === HARMONY CURVE DEFORMER ===
+    if (tool === 'curveDeform') {
+      if (!activeLayer.curveDeformer) {
+        onInitLayerDeformer(activeLayer.id, 'curve');
+        onStatusMessage('Initialized Curve Deformer — drag curve endpoints or Bezier handles');
+        return;
+      }
+      const cd = activeLayer.curveDeformer;
+      const kf = activeLayer.keyframes.find((k) => k.frame === currentFrame);
+      const basePose: CurveDeformerPose = kf?.curvePose ?? {
+        p0: { ...cd.restP0 },
+        c0: { ...cd.restC0 },
+        c1: { ...cd.restC1 },
+        p1: { ...cd.restP1 },
+      };
+      const handles: Array<{ key: 'p0' | 'c0' | 'c1' | 'p1'; pt: Point2D }> = [
+        { key: 'p0', pt: basePose.p0 },
+        { key: 'c0', pt: basePose.c0 },
+        { key: 'c1', pt: basePose.c1 },
+        { key: 'p1', pt: basePose.p1 },
+      ];
+      let best: 'p0' | 'c0' | 'c1' | 'p1' | null = null;
+      let bestDist = 24 / viewSettings.zoom;
+      for (const h of handles) {
+        const d = Math.hypot(localPt.x - h.pt.x, localPt.y - h.pt.y);
+        if (d < bestDist) {
+          bestDist = d;
+          best = h.key;
+        }
+      }
+      if (best) {
+        dragOpRef.current = { kind: 'curveDrag', handle: best, basePose };
+      }
+      return;
+    }
+
+    // === HARMONY ENVELOPE DEFORMER ===
+    if (tool === 'envelopeDeform') {
+      if (!activeLayer.envelopeDeformer) {
+        onInitLayerDeformer(activeLayer.id, 'envelope');
+        onStatusMessage('Initialized Envelope Cage — drag pink perimeter handles');
+        return;
+      }
+      const world = evaluateWorldTransform(activeLayer, scene.layers, currentFrame);
+      const def = interpolateDeformerKeyframes(activeLayer, currentFrame, world.boneAngles);
+      const basePts = (def.envelopePosed ?? activeLayer.envelopeDeformer.restPoints).map((p) => ({
+        ...p,
+      }));
+      let bestIdx = -1;
+      let bestDist = 24 / viewSettings.zoom;
+      basePts.forEach((p, idx) => {
+        const d = Math.hypot(localPt.x - p.x, localPt.y - p.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = idx;
+        }
+      });
+      if (bestIdx >= 0) {
+        dragOpRef.current = { kind: 'envelopeDrag', idx: bestIdx, basePts };
+      }
+      return;
+    }
+
+    // === FREE FORM / PHOTOSHOP MESH WARP GRID ===
+    if (tool === 'meshWarp') {
+      if (!activeLayer.meshWarp) {
+        onInitLayerDeformer(activeLayer.id, 'mesh', 3);
+        onStatusMessage('Initialized 3x3 Mesh Warp Grid — drag any cyan intersection');
+        return;
+      }
+      const world = evaluateWorldTransform(activeLayer, scene.layers, currentFrame);
+      const def = interpolateDeformerKeyframes(activeLayer, currentFrame, world.boneAngles);
+      const baseVerts = (def.meshPosed ?? activeLayer.meshWarp.restVertices).map((p) => ({ ...p }));
+      let bestIdx = -1;
+      let bestDist = 22 / viewSettings.zoom;
+      baseVerts.forEach((p, idx) => {
+        const d = Math.hypot(localPt.x - p.x, localPt.y - p.y);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = idx;
+        }
+      });
+      if (bestIdx >= 0) {
+        dragOpRef.current = { kind: 'meshDrag', idx: bestIdx, baseVerts };
+      }
+      return;
+    }
+
+    // === PHOTOSHOP PUPPET WARP / ANIMATE ASSET WARP ===
+    if (tool === 'puppetWarp') {
+      const pins = activeLayer.puppetPins ?? [];
+      const world = evaluateWorldTransform(activeLayer, scene.layers, currentFrame);
+      const def = interpolateDeformerKeyframes(activeLayer, currentFrame, world.boneAngles);
+      // Hit-test existing pins first so user can immediately drag any pin!
+      let hitPin: PuppetPin | null = null;
+      let bestDist = 22 / viewSettings.zoom;
+      for (const pin of pins) {
+        const off = def.puppetOffsets[pin.id] ?? { dx: 0, dy: 0 };
+        const px = pin.restX + off.dx;
+        const py = pin.restY + off.dy;
+        const d = Math.hypot(localPt.x - px, localPt.y - py);
+        if (d < bestDist) {
+          bestDist = d;
+          hitPin = pin;
+        }
+      }
+      if (hitPin) {
+        setSelectedPinId(hitPin.id);
+        dragOpRef.current = {
+          kind: 'puppetDrag',
+          pinId: hitPin.id,
+          restX: hitPin.restX,
+          restY: hitPin.restY,
+          baseOffsets: { ...def.puppetOffsets },
+        };
+        return;
+      }
+      if (toolConfig.puppetMode === 'addPin') {
+        const newPin: PuppetPin = {
+          id: `pin_${Date.now().toString(36)}`,
+          name: `Pin_${pins.length + 1}`,
+          restX: localPt.x,
+          restY: localPt.y,
+          radius: 160,
+          stiffness: 1.25,
+        };
+        onAddPuppetPin(activeLayer.id, newPin);
+        setSelectedPinId(newPin.id);
+        onStatusMessage(`Placed ${newPin.name} — drag pins to warp organically`);
+      }
+      return;
+    }
+
+    // === PHOTOSHOP VECTOR LIQUIFY BRUSH ===
+    if (tool === 'liquify') {
+      dragOpRef.current = { kind: 'liquify', lastPt: localPt };
+      if (toolConfig.liquifyMode !== 'push') {
+        onCommitDrawingMutation(activeLayer.id, currentFrame, (c) => ({
+          ...c,
+          art: {
+            ...c.art,
+            line: applyLiquifyToStrokes(
+              c.art.line,
+              localPt,
+              { x: 0, y: 0 },
+              toolConfig.liquifyRadius,
+              toolConfig.liquifyStrength,
+              toolConfig.liquifyMode
+            ),
+            colour: applyLiquifyToStrokes(
+              c.art.colour,
+              localPt,
+              { x: 0, y: 0 },
+              toolConfig.liquifyRadius,
+              toolConfig.liquifyStrength,
+              toolConfig.liquifyMode
+            ),
+          },
+        }));
       }
       return;
     }
@@ -718,6 +983,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       texture: tool === 'brush' ? toolConfig.texture : 'solid',
       hardness: toolConfig.hardness,
       calligraphyAngle: toolConfig.calligraphyAngle,
+      scatter: toolConfig.scatter,
       lineCap: toolConfig.pencilCap,
       lineJoin: 'round',
     };
@@ -806,13 +1072,24 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     }
 
     if (op.kind === 'draw') {
-      const dist = Math.hypot(localPt.x - op.lastPt.x, localPt.y - op.lastPt.y);
-      if (dist < 1.5) return;
+      // Pull-String Rope Stabilizer (Lazy Nezumi / Adobe Animate Fluid Brush)
+      const ropeLen = Math.max(0, toolConfig.stabilizer) * 28;
+      const rawDist = Math.hypot(localPt.x - op.lastPt.x, localPt.y - op.lastPt.y);
+      if (rawDist < Math.max(1.5, ropeLen)) return;
+
+      let nextX = localPt.x;
+      let nextY = localPt.y;
+      if (ropeLen > 2) {
+        const pull = (rawDist - ropeLen) / rawDist;
+        nextX = op.lastPt.x + (localPt.x - op.lastPt.x) * pull;
+        nextY = op.lastPt.y + (localPt.y - op.lastPt.y) * pull;
+      }
+
+      const dist = Math.hypot(nextX - op.lastPt.x, nextY - op.lastPt.y);
       const now = performance.now();
       const dt = Math.max(1, now - op.lastTime);
-      const velocity = dist / dt; // px per ms
+      const velocity = dist / dt;
 
-      // Stylus hardware pressure OR velocity-based dynamic taper (for mouse & Android finger!)
       let pressure = 0.85;
       if (toolConfig.usePressure) {
         if (e.pointerType === 'pen' && e.pressure > 0) {
@@ -822,10 +1099,40 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
         }
       }
 
-      op.stroke.points.push({ x: localPt.x, y: localPt.y, pressure });
-      op.lastPt = localPt;
+      op.stroke.points.push({ x: nextX, y: nextY, pressure });
+      op.lastPt = { x: nextX, y: nextY };
       op.lastTime = now;
       setLiveStroke({ ...op.stroke, points: [...op.stroke.points] });
+      return;
+    }
+
+    if (op.kind === 'liquify') {
+      const dx = localPt.x - op.lastPt.x;
+      const dy = localPt.y - op.lastPt.y;
+      if (Math.hypot(dx, dy) < 2) return;
+      op.lastPt = localPt;
+      onCommitDrawingMutation(activeLayerId, currentFrame, (c) => ({
+        ...c,
+        art: {
+          ...c.art,
+          line: applyLiquifyToStrokes(
+            c.art.line,
+            localPt,
+            { x: dx, y: dy },
+            toolConfig.liquifyRadius,
+            toolConfig.liquifyStrength,
+            toolConfig.liquifyMode
+          ),
+          colour: applyLiquifyToStrokes(
+            c.art.colour,
+            localPt,
+            { x: dx, y: dy },
+            toolConfig.liquifyRadius,
+            toolConfig.liquifyStrength,
+            toolConfig.liquifyMode
+          ),
+        },
+      }));
       return;
     }
 
@@ -988,6 +1295,48 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       onUpdateLayerKeyframe(activeLayerId, currentFrame, (_t, prevBones) => ({
         boneAngles: { ...prevBones, [op.boneId]: nextAngle },
       }));
+      return;
+    }
+
+    if (op.kind === 'curveDrag') {
+      const nextPose: CurveDeformerPose = {
+        ...op.basePose,
+        [op.handle]: { x: localPt.x, y: localPt.y },
+      };
+      op.basePose = nextPose;
+      onUpdateDeformerKeyframe(activeLayerId, currentFrame, { curvePose: nextPose });
+      return;
+    }
+
+    if (op.kind === 'envelopeDrag') {
+      const nextPts = op.basePts.map((p, idx) =>
+        idx === op.idx ? { x: localPt.x, y: localPt.y } : p
+      );
+      op.basePts = nextPts;
+      onUpdateDeformerKeyframe(activeLayerId, currentFrame, { envelopePoints: nextPts });
+      return;
+    }
+
+    if (op.kind === 'meshDrag') {
+      const nextVerts = op.baseVerts.map((v, idx) =>
+        idx === op.idx ? { x: localPt.x, y: localPt.y } : v
+      );
+      op.baseVerts = nextVerts;
+      onUpdateDeformerKeyframe(activeLayerId, currentFrame, { meshVertices: nextVerts });
+      return;
+    }
+
+    if (op.kind === 'puppetDrag') {
+      const nextOffsets = {
+        ...op.baseOffsets,
+        [op.pinId]: {
+          dx: localPt.x - op.restX,
+          dy: localPt.y - op.restY,
+          rot: op.baseOffsets[op.pinId]?.rot ?? 0,
+        },
+      };
+      op.baseOffsets = nextOffsets;
+      onUpdateDeformerKeyframe(activeLayerId, currentFrame, { puppetPinOffsets: nextOffsets });
     }
   };
 
@@ -1024,11 +1373,17 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             ? smoothStrokePoints(simplifyStrokePoints(raw, eps), smoothPasses, false)
             : raw;
         const finalStroke: VectorStroke = { ...op.stroke, points: processed };
+        const strokesToCommit = buildSymmetryStrokeCopies(
+          finalStroke,
+          toolConfig.symmetry,
+          scene.width * 0.5,
+          scene.height * 0.5
+        );
         onCommitDrawingMutation(activeLayerId, currentFrame, (cell) => {
           const sub = toolConfig.activeSubLayer;
           return {
             ...cell,
-            art: { ...cell.art, [sub]: [...cell.art[sub], finalStroke] },
+            art: { ...cell.art, [sub]: [...cell.art[sub], ...strokesToCommit] },
           };
         });
       }
@@ -1038,11 +1393,17 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
 
     if (op.kind === 'shape') {
       const finalShape = { ...op.stroke };
+      const shapesToCommit = buildSymmetryStrokeCopies(
+        finalShape,
+        toolConfig.symmetry,
+        scene.width * 0.5,
+        scene.height * 0.5
+      );
       onCommitDrawingMutation(activeLayerId, currentFrame, (cell) => {
         const sub = toolConfig.activeSubLayer;
         return {
           ...cell,
-          art: { ...cell.art, [sub]: [...cell.art[sub], finalShape] },
+          art: { ...cell.art, [sub]: [...cell.art[sub], ...shapesToCommit] },
         };
       });
       setLiveStroke(null);
@@ -1117,10 +1478,11 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           endX: boneDraft.endX,
           endY: boneDraft.endY,
           radius: Math.max(85, Math.round(len * 1.4)),
+          boneKind: toolConfig.boneKind,
         };
         onAddBoneToLayer(activeLayerId, newBone);
         onSelectBone(newBone.id);
-        onStatusMessage(`Added ${newBone.name} to rig`);
+        onStatusMessage(`Added ${newBone.name} (${toolConfig.boneKind}) to rig`);
       }
       setBoneDraft(null);
     }
@@ -1183,6 +1545,61 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
         onWheel={handleWheel}
         className="toonse-canvas-surface w-full h-full block cursor-crosshair"
       />
+
+      {/* Harmony On-Stage Master Controller 2D XY Pad Widget */}
+      {scene.masterController?.enabled && (
+        <div
+          aria-label="Harmony Master Controller XY Rig Pad"
+          className="absolute top-3 left-3 z-20 bg-[#232327]/95 border border-[#42424A] rounded-lg p-2 shadow-xl w-[132px] select-none"
+        >
+          <div className="flex items-center justify-between text-[10px] text-[#E4E4E7] mb-1.5">
+            <span className="font-semibold truncate">{scene.masterController.name}</span>
+            <button
+              type="button"
+              onClick={() => onUpdateMasterController({ x: 0, y: 0 })}
+              className="text-[#60A5FA] hover:underline font-mono"
+            >
+              0,0
+            </button>
+          </div>
+          <div
+            role="slider"
+            aria-label="Master Controller XY Puck"
+            aria-valuemin={-100}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(scene.masterController.x * 100)}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              const rect = e.currentTarget.getBoundingClientRect();
+              const nx = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1));
+              const ny = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height) * 2 - 1));
+              onUpdateMasterController({ x: Number(nx.toFixed(2)), y: Number(ny.toFixed(2)) });
+            }}
+            onPointerMove={(e) => {
+              if (e.buttons !== 1) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const nx = Math.max(-1, Math.min(1, ((e.clientX - rect.left) / rect.width) * 2 - 1));
+              const ny = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height) * 2 - 1));
+              onUpdateMasterController({ x: Number(nx.toFixed(2)), y: Number(ny.toFixed(2)) });
+            }}
+            className="relative w-full h-[96px] rounded bg-[#18181B] border border-[#3F3F46] cursor-grab active:cursor-grabbing touch-none"
+          >
+            <div className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#3F3F46]" />
+            <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-[#3F3F46]" />
+            <div
+              className="pointer-events-none absolute w-4 h-4 -ml-2 -mt-2 rounded-full bg-[#F59E0B] border-2 border-white shadow"
+              style={{
+                left: `${((scene.masterController.x + 1) * 0.5) * 100}%`,
+                top: `${((scene.masterController.y + 1) * 0.5) * 100}%`,
+              }}
+            />
+          </div>
+          <div className="mt-1 flex justify-between text-[9px] font-mono text-[#A1A1AA]">
+            <span>X: {scene.masterController.x.toFixed(2)}</span>
+            <span>Y: {scene.masterController.y.toFixed(2)}</span>
+          </div>
+        </div>
+      )}
 
       {/* Harmony 4-Sublayer Art Stack (O / L / C / U) pinned on right edge of stage */}
       <div

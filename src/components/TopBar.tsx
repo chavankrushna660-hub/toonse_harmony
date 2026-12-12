@@ -34,12 +34,14 @@ interface TopBarProps {
   onExportPng: () => void;
   onExportSpriteSheet: () => void;
   onExportWebm: () => void;
+  onOpenExportStudio: () => void;
   onOpenSceneSettings: () => void;
 }
 
 const VIEWS: Array<{ id: WorkspaceView; label: string; shortLabel: string }> = [
   { id: 'camera', label: 'Camera', shortLabel: 'Cam' },
   { id: 'drawing', label: 'Drawing', shortLabel: 'Draw' },
+  { id: 'stage3d', label: '3D Space', shortLabel: '3D' },
   { id: 'node', label: 'Node View', shortLabel: 'Node' },
   { id: 'xsheet', label: 'Xsheet', shortLabel: 'Sheet' },
 ];
@@ -62,21 +64,22 @@ export const TopBar: React.FC<TopBarProps> = ({
   onExportPng,
   onExportSpriteSheet,
   onExportWebm,
+  onOpenExportStudio,
   onOpenSceneSettings,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   return (
-    <header className="h-11 bg-[#232326] border-b border-[#161618] px-1.5 sm:px-2.5 flex items-center justify-between gap-1.5 sm:gap-3 shrink-0 z-30 select-none">
+    <header className="h-11 bg-[#232326] border-b border-[#161618] px-1.5 sm:px-2.5 flex items-center justify-between gap-1 sm:gap-3 shrink-0 z-30 select-none">
       {/* Zone 1: Brand Wordmark + File Menu */}
-      <div className="flex items-center gap-2 shrink-0 relative">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
         <button
           type="button"
           onClick={() => setMenuOpen((o) => !o)}
           aria-label="ToonSe Project Menu"
           aria-expanded={menuOpen}
-          className="h-8 px-2.5 rounded bg-[#2E2E32] hover:bg-[#3A3A40] border border-[#3F3F46] flex items-center gap-2 text-sm font-bold tracking-tight text-white whitespace-nowrap shrink-0 transition-colors"
+          className="h-8 px-2 sm:px-2.5 rounded bg-[#2E2E32] hover:bg-[#3A3A40] border border-[#3F3F46] flex items-center gap-2 text-xs sm:text-sm font-bold tracking-tight text-white whitespace-nowrap shrink-0 transition-colors"
         >
           <span className="text-[#3B82F6]">Toon</span>
           <span className="-ml-2 text-white">Se</span>
@@ -177,12 +180,24 @@ export const TopBar: React.FC<TopBarProps> = ({
                 role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
+                  onOpenExportStudio();
+                }}
+                className="w-full px-3 py-2 text-left text-[#60A5FA] font-medium hover:bg-[#3B82F6] hover:text-white flex items-center gap-2.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export Studio (GIF / ZIP / SVG / Video)</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
                   onExportWebm();
                 }}
                 className="w-full px-3 py-2 text-left text-[#E4E4E7] hover:bg-[#3B82F6] hover:text-white flex items-center gap-2.5"
               >
                 <Film className="w-3.5 h-3.5" />
-                <span>Render Movie (.webm)</span>
+                <span>Quick Render Movie (.webm)</span>
               </button>
               <div className="h-px bg-[#3F3F46] my-1" />
               <button
@@ -242,14 +257,14 @@ export const TopBar: React.FC<TopBarProps> = ({
       </nav>
 
       {/* Zone 3: Undo/Redo + Quick Play + Export CTA */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         <button
           type="button"
           onClick={onUndo}
           disabled={!canUndo}
           aria-label="Undo"
           title="Undo (Ctrl+Z)"
-          className="w-8 h-8 rounded flex items-center justify-center text-[#D4D4D8] hover:bg-[#35353B] disabled:opacity-35 transition-colors shrink-0"
+          className="w-7 h-8 sm:w-8 rounded flex items-center justify-center text-[#D4D4D8] hover:bg-[#35353B] disabled:opacity-35 transition-colors shrink-0"
         >
           <Undo2 className="w-4 h-4" />
         </button>
@@ -259,7 +274,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           disabled={!canRedo}
           aria-label="Redo"
           title="Redo (Ctrl+Y)"
-          className="w-8 h-8 rounded flex items-center justify-center text-[#D4D4D8] hover:bg-[#35353B] disabled:opacity-35 transition-colors shrink-0"
+          className="w-7 h-8 sm:w-8 rounded flex items-center justify-center text-[#D4D4D8] hover:bg-[#35353B] disabled:opacity-35 transition-colors shrink-0"
         >
           <Redo2 className="w-4 h-4" />
         </button>
@@ -269,7 +284,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={onTogglePlay}
           aria-label={isPlaying ? 'Pause Playback' : 'Play Animation'}
           title="Play / Pause (Space)"
-          className={`h-8 px-2.5 rounded flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+          className={`h-8 px-2 sm:px-2.5 rounded flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
             isPlaying
               ? 'bg-[#DC2626] text-white'
               : 'bg-[#2E2E32] hover:bg-[#3A3A40] text-[#E4E4E7] border border-[#3F3F46]'
@@ -281,9 +296,9 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <button
           type="button"
-          onClick={onExportWebm}
+          onClick={onOpenExportStudio}
           disabled={exportProgress !== null}
-          aria-label="Export Movie"
+          aria-label="Open Export Studio"
           className="hidden sm:flex h-8 px-3 rounded bg-[#3B82F6] hover:bg-[#2563EB] text-white text-xs font-medium items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
         >
           <Download className="w-3.5 h-3.5" />

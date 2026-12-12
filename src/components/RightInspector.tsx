@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bone,
   Copy,
@@ -17,13 +17,17 @@ import {
   BrushPreset,
   CloseGapLevel,
   ColourPot,
+  DeformerType,
   EasingCurve,
   EffectType,
   LayerEffectConfig,
   LibraryTemplate,
+  LiquifyMode,
+  MasterControllerState,
   PaintBucketMode,
   STUDIO_BRUSH_PRESETS,
   StudioLayer,
+  SymmetryMode,
   ToolConfig,
   Transform2D,
 } from '../engine/types';
@@ -51,6 +55,13 @@ interface RightInspectorProps {
   onUpdateLayerEffect: (effect: LayerEffectConfig) => void;
   onDeleteBone: (boneId: string) => void;
   onUpdateBoneAngle: (boneId: string, angle: number) => void;
+  onSetLayerDeformerMode: (mode: DeformerType) => void;
+  onInitLayerDeformer: (layerId: string, kind: 'curve' | 'envelope' | 'mesh', gridSize?: number) => void;
+  onResetLayerDeformerPose: (kind: 'curve' | 'envelope' | 'mesh' | 'puppet') => void;
+  onRemoveLayerDeformer: (kind: 'curve' | 'envelope' | 'mesh' | 'puppet') => void;
+  onApplyBreakdownPose: (biasWeight: number) => void;
+  onToggleShapeTween: () => void;
+  onUpdateMasterController: (patch: Partial<MasterControllerState>) => void;
   onSubstituteDrawing: (drawingId: string) => void;
   onDuplicateDrawing: () => void;
   onCreateBlankDrawing: () => void;
@@ -88,9 +99,11 @@ const BrushPresetItem: React.FC<{
           : 'bg-[#222226] border-[#34343B] hover:border-[#52525B]'
       }`}
     >
-      <div className="flex items-center justify-between mb-1">
+      <div className="flex items-center justify-between gap-1 mb-1">
         <span className="text-[11px] font-medium text-[#F4F4F5] truncate">{preset.name}</span>
-        <span className="text-[10px] font-mono text-[#A1A1AA]">{preset.size}px</span>
+        <span className="text-[9px] font-mono text-[#A1A1AA] shrink-0">
+          {preset.category} · {preset.size}px
+        </span>
       </div>
       <canvas ref={ref} width={196} height={26} className="w-full h-[26px] block rounded bg-[#1B1B1E]" />
     </button>
@@ -132,12 +145,21 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onUpdateLayerEffect,
   onDeleteBone,
   onUpdateBoneAngle,
+  onSetLayerDeformerMode,
+  onInitLayerDeformer,
+  onResetLayerDeformerPose,
+  onRemoveLayerDeformer,
+  onApplyBreakdownPose,
+  onToggleShapeTween,
+  onUpdateMasterController,
   onSubstituteDrawing,
   onDuplicateDrawing,
   onCreateBlankDrawing,
   onStampTemplate,
   onSaveCurrentToLibrary,
 }) => {
+  const [breakdownBias, setBreakdownBias] = useState(50);
+
   const activePot =
     scene.palette.find((p) => p.id === toolConfig.activeColorId) ?? scene.palette[0];
 
@@ -324,6 +346,57 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   />
                 </label>
 
+                {(toolConfig.activeTool === 'brush' || toolConfig.activeTool === 'pencil') && (
+                  <>
+                    <label className="block space-y-1">
+                      <div className="flex justify-between text-[11px] text-[#D4D4D8]">
+                        <span>Pull-String Stabilizer</span>
+                        <span className="font-mono tabular-nums">
+                          {Math.round(toolConfig.stabilizer * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(toolConfig.stabilizer * 100)}
+                        onChange={(e) =>
+                          onChangeToolConfig({ stabilizer: Number(e.target.value) / 100 })
+                        }
+                        className="studio-slider w-full"
+                      />
+                    </label>
+
+                    <div className="space-y-1">
+                      <span className="text-[11px] text-[#D4D4D8]">Symmetry Mirror</span>
+                      <div className="grid grid-cols-5 gap-1">
+                        {(
+                          [
+                            { id: 'off', label: 'Off' },
+                            { id: 'vertical', label: 'V' },
+                            { id: 'horizontal', label: 'H' },
+                            { id: 'quad', label: 'Quad' },
+                            { id: 'radial6', label: '6x' },
+                          ] as Array<{ id: SymmetryMode; label: string }>
+                        ).map((sym) => (
+                          <button
+                            key={sym.id}
+                            type="button"
+                            onClick={() => onChangeToolConfig({ symmetry: sym.id })}
+                            className={`h-7 rounded text-[10px] font-medium border ${
+                              toolConfig.symmetry === sym.id
+                                ? 'bg-[#3B82F6] border-[#60A5FA] text-white'
+                                : 'bg-[#222226] border-[#383840] text-[#A1A1AA]'
+                            }`}
+                          >
+                            {sym.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+
                 {toolConfig.activeTool === 'brush' && (
                   <label className="flex items-center justify-between py-1 cursor-pointer">
                     <span className="text-[11px] text-[#D4D4D8]">Stylus / Velocity Pressure</span>
@@ -351,7 +424,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 {toolConfig.activeTool === 'brush' && (
                   <div className="space-y-1.5 pt-2 border-t border-[#36363C]">
                     <div className="text-[11px] font-semibold text-[#D4D4D8]">
-                      Harmony Brush Presets
+                      Harmony / Photoshop / Animate Brushes
                     </div>
                     <div className="space-y-1.5">
                       {STUDIO_BRUSH_PRESETS.map((preset) => (
@@ -365,6 +438,75 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Photoshop Vector Liquify Brush Settings */}
+            {toolConfig.activeTool === 'liquify' && (
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <span className="text-[11px] text-[#D4D4D8]">Liquify Mode</span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'push', label: 'Push' },
+                        { id: 'twirlCW', label: 'Twirl CW' },
+                        { id: 'twirlCCW', label: 'Twirl CCW' },
+                        { id: 'bloat', label: 'Bloat' },
+                        { id: 'pucker', label: 'Pucker' },
+                        { id: 'smooth', label: 'Smooth' },
+                      ] as Array<{ id: LiquifyMode; label: string }>
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => onChangeToolConfig({ liquifyMode: m.id })}
+                        className={`h-7 rounded text-[10px] font-medium border ${
+                          toolConfig.liquifyMode === m.id
+                            ? 'bg-[#38BDF8] border-[#7DD3FC] text-black font-semibold'
+                            : 'bg-[#222226] border-[#383840] text-[#D4D4D8]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[11px] text-[#D4D4D8]">
+                    <span>Brush Radius</span>
+                    <span className="font-mono tabular-nums">{toolConfig.liquifyRadius}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={20}
+                    max={220}
+                    value={toolConfig.liquifyRadius}
+                    onChange={(e) => onChangeToolConfig({ liquifyRadius: Number(e.target.value) })}
+                    className="studio-slider w-full"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[11px] text-[#D4D4D8]">
+                    <span>Warp Strength</span>
+                    <span className="font-mono tabular-nums">
+                      {Math.round(toolConfig.liquifyStrength * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    value={Math.round(toolConfig.liquifyStrength * 100)}
+                    onChange={(e) =>
+                      onChangeToolConfig({ liquifyStrength: Number(e.target.value) / 100 })
+                    }
+                    className="studio-slider w-full"
+                  />
+                </label>
+                <p className="text-[11px] text-[#A1A1AA]">
+                  Drag across any vector artwork to sculpt, twirl, bloat, or smooth contours like clay.
+                </p>
               </div>
             )}
 
@@ -512,9 +654,38 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               </div>
             )}
 
-            {/* Bone Deformer Rig Settings */}
+            {/* Bone / Game Bone / Harmony 25 Shape-Aware Rig Settings */}
             {toolConfig.activeTool === 'bone' && (
               <div className="space-y-3">
+                <div className="space-y-1">
+                  <span className="text-[11px] text-[#D4D4D8]">Harmony Bone Algorithm</span>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        { id: 'bone', label: 'Bone' },
+                        { id: 'gameBone', label: 'Game Bone' },
+                        { id: 'shapeAware', label: 'Shape-Aware' },
+                      ] as const
+                    ).map((bk) => (
+                      <button
+                        key={bk.id}
+                        type="button"
+                        onClick={() => {
+                          onChangeToolConfig({ boneKind: bk.id });
+                          onSetLayerDeformerMode(bk.id);
+                        }}
+                        className={`h-7 rounded text-[10px] font-medium border ${
+                          (activeLayer?.deformerMode ?? toolConfig.boneKind) === bk.id
+                            ? 'bg-[#3B82F6] border-[#60A5FA] text-white'
+                            : 'bg-[#222226] border-[#383840] text-[#D4D4D8]'
+                        }`}
+                      >
+                        {bk.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
@@ -542,7 +713,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 <p className="text-[11px] text-[#A1A1AA]">
                   {toolConfig.boneMode === 'setup'
                     ? 'Drag on the stage to create linked deformation bones.'
-                    : 'Drag white bone tips on the stage or adjust sliders below to animate.'}
+                    : 'Drag white bone tips on the stage or adjust sliders below. Shape-Aware prevents joint pinching.'}
                 </p>
 
                 {activeLayer && activeLayer.bones.length > 0 ? (
@@ -588,6 +759,166 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 ) : (
                   <div className="text-[11px] text-[#71717A] py-2">
                     No bones on this layer yet. Switch to Setup Bones or select Fox_Tail_Rig.
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Curve / Envelope / Mesh Warp / Puppet Warp Deformer Controls */}
+            {(toolConfig.activeTool === 'curveDeform' ||
+              toolConfig.activeTool === 'envelopeDeform' ||
+              toolConfig.activeTool === 'meshWarp' ||
+              toolConfig.activeTool === 'puppetWarp') && (
+              <div className="space-y-3">
+                <p className="text-[11px] text-[#A1A1AA]">
+                  {toolConfig.activeTool === 'curveDeform' &&
+                    'Harmony Curve Deformer: bend limbs/hair along a smooth Cubic Bezier spine.'}
+                  {toolConfig.activeTool === 'envelopeDeform' &&
+                    'Harmony Envelope Deformer: reshape contours with an 8-point perimeter cage.'}
+                  {toolConfig.activeTool === 'meshWarp' &&
+                    'Free Form / Mesh Warp: drag bilinear lattice vertices to warp artwork.'}
+                  {toolConfig.activeTool === 'puppetWarp' &&
+                    'Photoshop Puppet / Animate Asset Warp: place pins and drag for MLS organic bending.'}
+                </p>
+
+                {toolConfig.activeTool === 'curveDeform' && activeLayer && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onInitLayerDeformer(activeLayer.id, 'curve')}
+                      className="h-8 rounded bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[11px] font-medium"
+                    >
+                      {activeLayer.curveDeformer ? 'Rebuild Curve' : 'Create Curve'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onResetLayerDeformerPose('curve')}
+                      className="h-8 rounded bg-[#35353C] hover:bg-[#44444E] text-white text-[11px]"
+                    >
+                      Reset Pose
+                    </button>
+                    {activeLayer.curveDeformer && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveLayerDeformer('curve')}
+                        className="col-span-2 h-7 rounded bg-[#DC2626]/20 text-[#FCA5A5] text-[11px]"
+                      >
+                        Remove Curve Deformer
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {toolConfig.activeTool === 'envelopeDeform' && activeLayer && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onInitLayerDeformer(activeLayer.id, 'envelope')}
+                      className="h-8 rounded bg-[#EC4899] hover:bg-[#DB2777] text-white text-[11px] font-medium"
+                    >
+                      {activeLayer.envelopeDeformer ? 'Rebuild Cage' : 'Create Cage'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onResetLayerDeformerPose('envelope')}
+                      className="h-8 rounded bg-[#35353C] hover:bg-[#44444E] text-white text-[11px]"
+                    >
+                      Reset Pose
+                    </button>
+                    {activeLayer.envelopeDeformer && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveLayerDeformer('envelope')}
+                        className="col-span-2 h-7 rounded bg-[#DC2626]/20 text-[#FCA5A5] text-[11px]"
+                      >
+                        Remove Envelope Cage
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {toolConfig.activeTool === 'meshWarp' && activeLayer && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-3 gap-1">
+                      {[2, 3, 4].map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          onClick={() => onInitLayerDeformer(activeLayer.id, 'mesh', sz)}
+                          className={`h-7 rounded text-[11px] border ${
+                            activeLayer.meshWarp?.cols === sz
+                              ? 'bg-[#06B6D4] border-[#22D3EE] text-black font-semibold'
+                              : 'bg-[#222226] border-[#383840] text-[#D4D4D8]'
+                          }`}
+                        >
+                          {sz}×{sz} Grid
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onResetLayerDeformerPose('mesh')}
+                        className="h-7 rounded bg-[#35353C] hover:bg-[#44444E] text-white text-[11px]"
+                      >
+                        Reset Mesh
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveLayerDeformer('mesh')}
+                        className="h-7 rounded bg-[#DC2626]/20 text-[#FCA5A5] text-[11px]"
+                      >
+                        Remove Mesh
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {toolConfig.activeTool === 'puppetWarp' && activeLayer && (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onChangeToolConfig({ puppetMode: 'addPin' })}
+                        className={`h-8 rounded text-[11px] font-medium border ${
+                          toolConfig.puppetMode === 'addPin'
+                            ? 'bg-[#F59E0B] border-[#FBBF24] text-black font-semibold'
+                            : 'bg-[#222226] border-[#383840] text-[#D4D4D8]'
+                        }`}
+                      >
+                        Add / Drag Pins
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeToolConfig({ puppetMode: 'posePin' })}
+                        className={`h-8 rounded text-[11px] font-medium border ${
+                          toolConfig.puppetMode === 'posePin'
+                            ? 'bg-[#22C55E] border-[#4ADE80] text-black font-semibold'
+                            : 'bg-[#222226] border-[#383840] text-[#D4D4D8]'
+                        }`}
+                      >
+                        Pose Only
+                      </button>
+                    </div>
+                    <div className="text-[11px] font-mono text-[#A1A1AA]">
+                      Active Pins: {activeLayer.puppetPins?.length ?? 0}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onResetLayerDeformerPose('puppet')}
+                        className="h-7 rounded bg-[#35353C] hover:bg-[#44444E] text-white text-[11px]"
+                      >
+                        Reset Pins
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveLayerDeformer('puppet')}
+                        className="h-7 rounded bg-[#DC2626]/20 text-[#FCA5A5] text-[11px]"
+                      >
+                        Clear All Pins
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -764,16 +1095,18 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               </p>
             </div>
 
-            {/* Numeric Transform Grid */}
+            {/* Numeric Transform Grid (2D + 3D Multiplane) */}
             <div className="grid grid-cols-2 gap-2">
               {(
                 [
                   { key: 'x', label: 'Pos X', step: 1 },
                   { key: 'y', label: 'Pos Y', step: 1 },
+                  { key: 'z', label: '3D Depth Z', step: 10 },
+                  { key: 'rotation', label: 'Roll Z °', step: 1 },
+                  { key: 'rotateX', label: '3D Pitch X °', step: 1 },
+                  { key: 'rotateY', label: '3D Yaw Y °', step: 1 },
                   { key: 'scaleX', label: 'Scale X', step: 0.05 },
                   { key: 'scaleY', label: 'Scale Y', step: 0.05 },
-                  { key: 'rotation', label: 'Rotate °', step: 1 },
-                  { key: 'skewX', label: 'Skew °', step: 1 },
                 ] as const
               ).map((field) => (
                 <label key={field.key} className="space-y-1">
@@ -781,7 +1114,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   <input
                     type="number"
                     step={field.step}
-                    value={Number(layerEval.localTransform[field.key].toFixed(2))}
+                    value={Number((layerEval.localTransform[field.key] ?? 0).toFixed(2))}
                     onChange={(e) =>
                       onUpdateLayerTransform({ [field.key]: Number(e.target.value) || 0 })
                     }
@@ -809,6 +1142,59 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 className="studio-slider w-full"
               />
             </label>
+
+            {/* Harmony 25 Breakdown Pose Assistant + Master Controller + Shape Tween */}
+            <div className="pt-2 border-t border-[#36363C] space-y-2.5">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-[#D4D4D8]">Breakdown Pose Assistant</span>
+                  <span className="font-mono text-[#F59E0B]">{breakdownBias}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={-30}
+                  max={130}
+                  value={breakdownBias}
+                  onChange={(e) => setBreakdownBias(Number(e.target.value))}
+                  className="studio-slider w-full"
+                />
+                <button
+                  type="button"
+                  onClick={() => onApplyBreakdownPose(breakdownBias / 100)}
+                  className="w-full h-7 rounded bg-[#35353C] hover:bg-[#44444E] text-[#E4E4E7] text-[11px] font-medium"
+                >
+                  Apply Breakdown Pose (F{currentFrame})
+                </button>
+              </div>
+
+              <label className="flex items-center justify-between py-0.5 cursor-pointer">
+                <span className="text-[11px] text-[#D4D4D8]">On-Stage Master Controller Pad</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(scene.masterController?.enabled)}
+                  onChange={(e) =>
+                    onUpdateMasterController({
+                      enabled: e.target.checked,
+                      targetLayerId: activeLayer.id,
+                      name: `${activeLayer.name}_XY`,
+                    })
+                  }
+                  className="accent-[#F59E0B] w-4 h-4"
+                />
+              </label>
+
+              {activeLayer.type === 'drawing' && (
+                <label className="flex items-center justify-between py-0.5 cursor-pointer">
+                  <span className="text-[11px] text-[#34D399]">Adobe Animate Shape Morph Tween</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(currentKf?.shapeTween)}
+                    onChange={onToggleShapeTween}
+                    className="accent-[#10B981] w-4 h-4"
+                  />
+                </label>
+              )}
+            </div>
 
             <label className="block space-y-1">
               <span className="text-[11px] text-[#D4D4D8]">Blend Mode</span>
@@ -897,9 +1283,73 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       <option value="blur">Gaussian Blur</option>
                       <option value="shadow">Drop Shadow</option>
                       <option value="glow">Outer Glow</option>
+                      <option value="hueSat">Hue / Saturation / Contrast</option>
                       <option value="colorScale">Color Scale</option>
                       <option value="transparency">Transparency FX</option>
                     </select>
+
+                    {defaultFx.type === 'hueSat' && (
+                      <div className="space-y-2">
+                        <label className="block space-y-1">
+                          <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                            <span>Hue Rotate</span>
+                            <span className="font-mono">{defaultFx.hueRotate ?? 0}°</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={-180}
+                            max={180}
+                            value={defaultFx.hueRotate ?? 0}
+                            onChange={(e) =>
+                              onUpdateLayerEffect({ ...defaultFx, hueRotate: Number(e.target.value) })
+                            }
+                            className="studio-slider w-full"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                            <span>Saturation</span>
+                            <span className="font-mono">
+                              {Math.round((defaultFx.saturate ?? 1) * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={200}
+                            value={Math.round((defaultFx.saturate ?? 1) * 100)}
+                            onChange={(e) =>
+                              onUpdateLayerEffect({
+                                ...defaultFx,
+                                saturate: Number(e.target.value) / 100,
+                              })
+                            }
+                            className="studio-slider w-full"
+                          />
+                        </label>
+                        <label className="block space-y-1">
+                          <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                            <span>Contrast</span>
+                            <span className="font-mono">
+                              {Math.round((defaultFx.contrast ?? 1) * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={50}
+                            max={200}
+                            value={Math.round((defaultFx.contrast ?? 1) * 100)}
+                            onChange={(e) =>
+                              onUpdateLayerEffect({
+                                ...defaultFx,
+                                contrast: Number(e.target.value) / 100,
+                              })
+                            }
+                            className="studio-slider w-full"
+                          />
+                        </label>
+                      </div>
+                    )}
 
                     {(defaultFx.type === 'blur' || defaultFx.type === 'shadow') && (
                       <label className="block space-y-1">
@@ -1024,6 +1474,25 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   Select a Drawing layer to swap Drawing Substitutions.
                 </p>
               )}
+            </div>
+
+            {/* Lip-Sync Phoneme Quick Bar */}
+            <div className="pt-3 border-t border-[#36363C] space-y-2">
+              <h3 className="text-xs font-semibold text-white">Lip-Sync Phoneme Picker</h3>
+              <div className="grid grid-cols-4 gap-1.5">
+                {scene.library
+                  .filter((t) => t.category === 'Mouth' && t.phoneme)
+                  .map((mouth) => (
+                    <button
+                      key={mouth.id}
+                      type="button"
+                      onClick={() => onStampTemplate(mouth)}
+                      className="h-9 rounded bg-[#222226] hover:bg-[#3B82F6] border border-[#383840] text-white font-mono text-xs font-semibold transition-colors"
+                    >
+                      {mouth.phoneme}
+                    </button>
+                  ))}
+              </div>
             </div>
 
             {/* Scene Template Library */}
