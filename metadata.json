@@ -1,0 +1,6 @@
+{
+  "name": "ToonSe",
+  "description": "Browser-based 2D animation studio modeled on Toon Boom Harmony with vector brushes, art sub-layers, linked colour pots, bone rigging, node compositing, timeline, and Xsheet for Android and desktop.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
