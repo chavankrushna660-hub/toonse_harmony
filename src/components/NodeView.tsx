@@ -8,7 +8,7 @@ import {
   Link2,
   Monitor,
   Plus,
-  Sparkles,
+  SlidersHorizontal,
   Unlink2,
 } from 'lucide-react';
 import { AnimationScene, Point2D } from '../engine/types';
@@ -141,7 +141,7 @@ export const NodeView: React.FC<NodeViewProps> = ({
           onClick={() => onToggleEffectOnLayer(activeLayerId)}
           className="h-7 px-2 rounded bg-[#35353C] hover:bg-[#44444E] text-xs text-[#E4E4E7] flex items-center gap-1"
         >
-          <Sparkles className="w-3.5 h-3.5 text-[#A855F7]" />
+          <SlidersHorizontal className="w-3.5 h-3.5 text-[#A855F7]" />
           <span>Toggle FX</span>
         </button>
         {connectingFrom && (

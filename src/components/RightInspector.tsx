@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bone,
+  BookOpen,
   Copy,
   Layers,
+  Lock,
+  PaintBucket,
   Palette,
   Plus,
+  RotateCcw,
   Sliders,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { renderBrushPreviewCanvas } from '../engine/brushEngine';
@@ -67,6 +70,19 @@ interface RightInspectorProps {
   onCreateBlankDrawing: () => void;
   onStampTemplate: (tpl: LibraryTemplate) => void;
   onSaveCurrentToLibrary: () => void;
+  // === Selected Drawing Card, Rigging & 1-Tap Fill ===
+  onSelectLayer?: (layerId: string) => void;
+  onRenameLayer?: (layerId: string, name: string) => void;
+  onDuplicateLayer?: (layerId: string) => void;
+  onDeleteLayer?: (layerId: string) => void;
+  onAddDrawingLayer?: () => void;
+  onResetLayerTransform?: () => void;
+  onOneTapFillSelected?: () => void;
+  // === 3D Space, Single Object Merge, & Instant Keyframe Record ===
+  hasLassoSelection?: boolean;
+  onAddSelectedTo3DSpace?: () => void;
+  onConvertLassoToSingleObject?: () => void;
+  onInsertKeyframe?: () => void;
 }
 
 const BrushPresetItem: React.FC<{
@@ -157,8 +173,20 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onCreateBlankDrawing,
   onStampTemplate,
   onSaveCurrentToLibrary,
+  onSelectLayer,
+  onRenameLayer,
+  onDuplicateLayer,
+  onDeleteLayer,
+  onAddDrawingLayer,
+  onResetLayerTransform,
+  onOneTapFillSelected,
+  hasLassoSelection,
+  onAddSelectedTo3DSpace,
+  onConvertLassoToSingleObject,
+  onInsertKeyframe,
 }) => {
   const [breakdownBias, setBreakdownBias] = useState(50);
+  const [slidersOpen, setSlidersOpen] = useState(true);
 
   const activePot =
     scene.palette.find((p) => p.id === toolConfig.activeColorId) ?? scene.palette[0];
@@ -211,7 +239,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             { id: 'tool', label: 'Tool', icon: Sliders },
             { id: 'colour', label: 'Colour', icon: Palette },
             { id: 'layer', label: 'Layer', icon: Layers },
-            { id: 'library', label: 'Library', icon: Sparkles },
+            { id: 'library', label: 'Library', icon: BookOpen },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -238,6 +266,424 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
 
       {/* Panel Body */}
       <div className="flex-1 overflow-y-auto p-3 space-y-4 text-xs">
+        {/* === SELECTED DRAWING CARD + X/Y TRANSFORM SLIDERS (Instant visibility on draw!) === */}
+        {(activeTab === 'tool' || activeTab === 'layer') && activeLayer && layerEval && (
+          <div
+            data-testid="selected-drawing-card"
+            className="p-2.5 rounded-lg bg-[#1F1F24] border border-[#3B82F6]/45 space-y-2.5"
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-[#7DD3FC]">
+                Selected Drawing
+              </span>
+              {selectedStrokeCount > 0 && (
+                <span className="text-[10px] font-mono text-[#38BDF8]">
+                  {selectedStrokeCount} obj selected
+                </span>
+              )}
+            </div>
+
+            {/* Editable Drawing Name + Quick Actions */}
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                aria-label="Selected Drawing Name"
+                data-testid="selected-drawing-name-input"
+                value={activeLayer.name}
+                onChange={(e) => onRenameLayer?.(activeLayer.id, e.target.value)}
+                className="flex-1 min-w-0 h-7 px-2 rounded bg-[#161619] border border-[#3A3A44] text-xs font-medium text-white outline-none focus:border-[#38BDF8]"
+              />
+              {onAddDrawingLayer && (
+                <button
+                  type="button"
+                  onClick={onAddDrawingLayer}
+                  title="Add New Drawing Part"
+                  aria-label="Add New Drawing Part"
+                  className="h-7 px-2 rounded bg-[#2563EB] hover:bg-[#3B82F6] text-white text-[10px] font-semibold flex items-center gap-1 shrink-0"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Part</span>
+                </button>
+              )}
+            </div>
+
+            {/* Duplicate / Delete / 1-Tap Fill Buttons */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                data-testid="selected-drawing-duplicate-btn"
+                onClick={() =>
+                  selectedStrokeCount > 0
+                    ? onDuplicateSelectedStrokes()
+                    : onDuplicateLayer?.(activeLayer.id)
+                }
+                className="h-7 rounded bg-[#2E2E36] hover:bg-[#3E3E48] text-[#F4F4F5] text-[10px] font-medium flex items-center justify-center gap-1"
+              >
+                <Copy className="w-3 h-3 text-[#60A5FA]" />
+                <span>Duplicate</span>
+              </button>
+              <button
+                type="button"
+                data-testid="selected-drawing-delete-btn"
+                onClick={() =>
+                  selectedStrokeCount > 0
+                    ? onDeleteSelectedStrokes()
+                    : onDeleteLayer?.(activeLayer.id)
+                }
+                className="h-7 rounded bg-[#DC2626]/20 hover:bg-[#DC2626]/35 text-[#FCA5A5] text-[10px] font-medium flex items-center justify-center gap-1"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Delete</span>
+              </button>
+              {activeLayer.type === 'drawing' && onOneTapFillSelected && (
+                <button
+                  type="button"
+                  data-testid="one-tap-fill-btn"
+                  onClick={onOneTapFillSelected}
+                  className="h-7 rounded bg-[#0284C7]/25 hover:bg-[#0284C7]/45 border border-[#38BDF8]/40 text-[#7DD3FC] text-[10px] font-medium flex items-center justify-center gap-1"
+                >
+                  <PaintBucket className="w-3 h-3" />
+                  <span>1-Tap Fill</span>
+                </button>
+              )}
+            </div>
+
+            {/* 3D Space / Merge to 1 Single Object / Record Keyframe Row */}
+            <div className="grid grid-cols-2 gap-1.5">
+              {onAddSelectedTo3DSpace && (
+                <button
+                  type="button"
+                  data-testid="add-to-3d-space-btn"
+                  onClick={onAddSelectedTo3DSpace}
+                  className="h-7 px-2 rounded bg-[#0E7490] hover:bg-[#0891B2] text-white text-[10px] font-semibold truncate"
+                >
+                  Add to 3D Space
+                </button>
+              )}
+              {onConvertLassoToSingleObject && (
+                <button
+                  type="button"
+                  data-testid="merge-single-object-btn"
+                  onClick={onConvertLassoToSingleObject}
+                  className={`h-7 px-2 rounded text-[10px] font-semibold truncate transition-colors ${
+                    hasLassoSelection || selectedStrokeCount >= 2
+                      ? 'bg-[#16A34A] hover:bg-[#22C55E] text-white'
+                      : 'bg-[#2A2B33] hover:bg-[#383A46] text-[#D4D4D8] border border-[#3F414E]'
+                  }`}
+                >
+                  Merge to 1 Object
+                </button>
+              )}
+            </div>
+
+            {onInsertKeyframe && (
+              <button
+                type="button"
+                data-testid="selected-record-kf-btn"
+                onClick={onInsertKeyframe}
+                className="w-full h-7 rounded bg-[#B45309]/35 hover:bg-[#D97706]/50 border border-[#F59E0B]/45 text-[#FDE68A] text-[10px] font-semibold"
+              >
+                Record Animation Keyframe (F{currentFrame})
+              </button>
+            )}
+
+            {/* Rig Parent-Child Relationship Badge */}
+            {(() => {
+              const parentLayer = activeLayer.parentId
+                ? scene.layers.find((l) => l.id === activeLayer.parentId)
+                : null;
+              const childLayers = scene.layers.filter((l) => l.parentId === activeLayer.id);
+              if (!parentLayer && childLayers.length === 0) return null;
+              return (
+                <div
+                  data-testid="rig-hierarchy-badge"
+                  className="px-2 py-1.5 rounded bg-[#18181C] border border-[#FACC15]/40 text-[10px] space-y-0.5"
+                >
+                  {parentLayer && (
+                    <div className="flex items-center gap-1 text-[#FDE047]">
+                      <Lock className="w-3 h-3 shrink-0" />
+                      <span className="truncate">
+                        Rigged Child of <strong>{parentLayer.name}</strong> (Cannot Detach)
+                      </span>
+                    </div>
+                  )}
+                  {childLayers.length > 0 && (
+                    <div className="text-[#4ADE80] truncate">
+                      Rig Parent → {childLayers.map((c) => c.name).join(', ')}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Quick Drawing Parts Switcher (so user can select & rig multiple drawings easily) */}
+            {scene.layers.filter((l) => l.type === 'drawing' || l.type === 'image').length > 1 && (
+              <div className="flex flex-wrap gap-1 pt-0.5">
+                {scene.layers
+                  .filter((l) => l.type === 'drawing' || l.type === 'image')
+                  .slice(0, 8)
+                  .map((l) => {
+                    const isCur = l.id === activeLayer.id;
+                    return (
+                      <button
+                        key={l.id}
+                        type="button"
+                        onClick={() => onSelectLayer?.(l.id)}
+                        className={`px-1.5 py-0.5 rounded text-[10px] border truncate max-w-[115px] transition-colors ${
+                          isCur
+                            ? 'bg-[#3B82F6] border-[#60A5FA] text-white font-semibold'
+                            : 'bg-[#18181B] border-[#34343B] text-[#A1A1AA] hover:text-white'
+                        }`}
+                      >
+                        {l.isUnifiedObject ? '[1] ' : l.rigLocked ? '[Rig] ' : ''}
+                        {l.name}
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+
+            {/* Collapsible Transform Sliders (Move X/Y, Rotate, Scale X/Y, Skew X/Y, Perspective X/Y) */}
+            <div className="pt-1.5 border-t border-[#32323A] space-y-2">
+              <div className="flex items-center justify-between">
+                <button
+                  type="button"
+                  onClick={() => setSlidersOpen((v) => !v)}
+                  className="text-[11px] font-semibold text-[#E4E4E7] hover:text-white"
+                >
+                  {slidersOpen ? '▾' : '▸'} Transform Sliders (X / Y)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onResetLayerTransform
+                      ? onResetLayerTransform()
+                      : onUpdateLayerTransform({
+                          x: 0,
+                          y: 0,
+                          rotation: 0,
+                          scaleX: 1,
+                          scaleY: 1,
+                          skewX: 0,
+                          skewY: 0,
+                          perspectiveX: 0,
+                          perspectiveY: 0,
+                        })
+                  }
+                  title="Reset Transform"
+                  className="text-[10px] text-[#A1A1AA] hover:text-white flex items-center gap-0.5"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset</span>
+                </button>
+              </div>
+
+              {slidersOpen && (
+                <div className="space-y-2">
+                  {/* Move X & Y (locked on rigged child to prevent detaching from parent bone) */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-0.5">
+                      <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                        <span>Move X {activeLayer.rigLocked ? '(Rig)' : ''}</span>
+                        <span className="font-mono text-[#E4E4E7]">
+                          {Math.round(layerEval.localTransform.x)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Transform Move X"
+                        data-testid="slider-move-x"
+                        min={-480}
+                        max={480}
+                        step={1}
+                        disabled={Boolean(activeLayer.rigLocked)}
+                        value={Math.round(layerEval.localTransform.x)}
+                        onChange={(e) => onUpdateLayerTransform({ x: Number(e.target.value) })}
+                        className="studio-slider w-full disabled:opacity-40"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                        <span>Move Y {activeLayer.rigLocked ? '(Rig)' : ''}</span>
+                        <span className="font-mono text-[#E4E4E7]">
+                          {Math.round(layerEval.localTransform.y)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Transform Move Y"
+                        data-testid="slider-move-y"
+                        min={-300}
+                        max={300}
+                        step={1}
+                        disabled={Boolean(activeLayer.rigLocked)}
+                        value={Math.round(layerEval.localTransform.y)}
+                        onChange={(e) => onUpdateLayerTransform({ y: Number(e.target.value) })}
+                        className="studio-slider w-full disabled:opacity-40"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Rotate */}
+                  <label className="block space-y-0.5">
+                    <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                      <span>Rotate</span>
+                      <span className="font-mono text-[#E4E4E7]">
+                        {Math.round(layerEval.localTransform.rotation)}°
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Transform Rotate"
+                      data-testid="slider-rotate"
+                      min={-180}
+                      max={180}
+                      step={1}
+                      value={Math.round(layerEval.localTransform.rotation)}
+                      onChange={(e) => onUpdateLayerTransform({ rotation: Number(e.target.value) })}
+                      className="studio-slider w-full"
+                    />
+                  </label>
+
+                  {/* Scale X & Y */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-0.5">
+                      <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                        <span>Scale X</span>
+                        <span className="font-mono text-[#E4E4E7]">
+                          {Number(layerEval.localTransform.scaleX).toFixed(2)}x
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Transform Scale X"
+                        data-testid="slider-scale-x"
+                        min={10}
+                        max={300}
+                        step={1}
+                        value={Math.round(layerEval.localTransform.scaleX * 100)}
+                        onChange={(e) =>
+                          onUpdateLayerTransform({ scaleX: Number(e.target.value) / 100 })
+                        }
+                        className="studio-slider w-full"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                        <span>Scale Y</span>
+                        <span className="font-mono text-[#E4E4E7]">
+                          {Number(layerEval.localTransform.scaleY).toFixed(2)}x
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Transform Scale Y"
+                        data-testid="slider-scale-y"
+                        min={10}
+                        max={300}
+                        step={1}
+                        value={Math.round(layerEval.localTransform.scaleY * 100)}
+                        onChange={(e) =>
+                          onUpdateLayerTransform({ scaleY: Number(e.target.value) / 100 })
+                        }
+                        className="studio-slider w-full"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Skew X & Y */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-0.5">
+                      <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                        <span>Skew X</span>
+                        <span className="font-mono text-[#E4E4E7]">
+                          {Math.round(layerEval.localTransform.skewX || 0)}°
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Transform Skew X"
+                        data-testid="slider-skew-x"
+                        min={-60}
+                        max={60}
+                        step={1}
+                        value={Math.round(layerEval.localTransform.skewX || 0)}
+                        onChange={(e) => onUpdateLayerTransform({ skewX: Number(e.target.value) })}
+                        className="studio-slider w-full"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                        <span>Skew Y</span>
+                        <span className="font-mono text-[#E4E4E7]">
+                          {Math.round(layerEval.localTransform.skewY || 0)}°
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Transform Skew Y"
+                        data-testid="slider-skew-y"
+                        min={-60}
+                        max={60}
+                        step={1}
+                        value={Math.round(layerEval.localTransform.skewY || 0)}
+                        onChange={(e) => onUpdateLayerTransform({ skewY: Number(e.target.value) })}
+                        className="studio-slider w-full"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Perspective X & Y */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-0.5">
+                      <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                        <span>Perspective X</span>
+                        <span className="font-mono text-[#E4E4E7]">
+                          {Math.round(layerEval.localTransform.perspectiveX || 0)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Transform Perspective X"
+                        data-testid="slider-persp-x"
+                        min={-100}
+                        max={100}
+                        step={1}
+                        value={Math.round(layerEval.localTransform.perspectiveX || 0)}
+                        onChange={(e) =>
+                          onUpdateLayerTransform({ perspectiveX: Number(e.target.value) })
+                        }
+                        className="studio-slider w-full"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                        <span>Perspective Y</span>
+                        <span className="font-mono text-[#E4E4E7]">
+                          {Math.round(layerEval.localTransform.perspectiveY || 0)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        aria-label="Transform Perspective Y"
+                        data-testid="slider-persp-y"
+                        min={-100}
+                        max={100}
+                        step={1}
+                        value={Math.round(layerEval.localTransform.perspectiveY || 0)}
+                        onChange={(e) =>
+                          onUpdateLayerTransform({ perspectiveY: Number(e.target.value) })
+                        }
+                        className="studio-slider w-full"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* === TAB 1: TOOL PROPERTIES === */}
         {activeTab === 'tool' && (
           <>
@@ -920,6 +1366,131 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       </button>
                     </div>
                   </div>
+                )}
+              </div>
+            )}
+
+            {/* Pro Retouch / Selection / IK / Transform Tool Quick Settings (Fixes blank Tool Properties panel) */}
+            {(toolConfig.activeTool === 'smudge' ||
+              toolConfig.activeTool === 'cloneStamp' ||
+              toolConfig.activeTool === 'spotHeal' ||
+              toolConfig.activeTool === 'mixerBrush' ||
+              toolConfig.activeTool === 'magicWand' ||
+              toolConfig.activeTool === 'freeTransform' ||
+              toolConfig.activeTool === 'perspectiveWarp' ||
+              toolConfig.activeTool === 'ikBone') && (
+              <div className="space-y-2.5 p-2 rounded bg-[#222226] border border-[#34343B]">
+                {toolConfig.activeTool === 'smudge' && (
+                  <>
+                    <label className="block space-y-1">
+                      <div className="flex justify-between text-[11px] text-[#D4D4D8]">
+                        <span>Smudge Size</span>
+                        <span className="font-mono">{toolConfig.smudgeSize ?? 26}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={6}
+                        max={120}
+                        value={toolConfig.smudgeSize ?? 26}
+                        onChange={(e) => onChangeToolConfig({ smudgeSize: Number(e.target.value) })}
+                        className="studio-slider w-full"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <div className="flex justify-between text-[11px] text-[#D4D4D8]">
+                        <span>Smudge Strength</span>
+                        <span className="font-mono">
+                          {Math.round((toolConfig.smudgeStrength ?? 0.65) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={95}
+                        value={Math.round((toolConfig.smudgeStrength ?? 0.65) * 100)}
+                        onChange={(e) =>
+                          onChangeToolConfig({ smudgeStrength: Number(e.target.value) / 100 })
+                        }
+                        className="studio-slider w-full"
+                      />
+                    </label>
+                  </>
+                )}
+                {toolConfig.activeTool === 'cloneStamp' && (
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px] text-[#D4D4D8]">
+                      <span>Clone Stamp Size</span>
+                      <span className="font-mono">{toolConfig.cloneSize ?? 26}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={6}
+                      max={120}
+                      value={toolConfig.cloneSize ?? 26}
+                      onChange={(e) => onChangeToolConfig({ cloneSize: Number(e.target.value) })}
+                      className="studio-slider w-full"
+                    />
+                  </label>
+                )}
+                {toolConfig.activeTool === 'spotHeal' && (
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px] text-[#D4D4D8]">
+                      <span>Remove / Heal Brush Size</span>
+                      <span className="font-mono">{toolConfig.healSize ?? 28}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={6}
+                      max={120}
+                      value={toolConfig.healSize ?? 28}
+                      onChange={(e) => onChangeToolConfig({ healSize: Number(e.target.value) })}
+                      className="studio-slider w-full"
+                    />
+                  </label>
+                )}
+                {toolConfig.activeTool === 'mixerBrush' && (
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px] text-[#D4D4D8]">
+                      <span>Mixer Brush Size</span>
+                      <span className="font-mono">{toolConfig.mixerSize ?? 26}px</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={6}
+                      max={120}
+                      value={toolConfig.mixerSize ?? 26}
+                      onChange={(e) => onChangeToolConfig({ mixerSize: Number(e.target.value) })}
+                      className="studio-slider w-full"
+                    />
+                  </label>
+                )}
+                {toolConfig.activeTool === 'magicWand' && (
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px] text-[#D4D4D8]">
+                      <span>Wand Tolerance</span>
+                      <span className="font-mono">{toolConfig.wandTolerance ?? 12}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={120}
+                      value={toolConfig.wandTolerance ?? 12}
+                      onChange={(e) => onChangeToolConfig({ wandTolerance: Number(e.target.value) })}
+                      className="studio-slider w-full"
+                    />
+                  </label>
+                )}
+                {(toolConfig.activeTool === 'freeTransform' ||
+                  toolConfig.activeTool === 'perspectiveWarp' ||
+                  toolConfig.activeTool === 'ikBone') && (
+                  <p className="text-[11px] text-[#A1A1AA]">
+                    {toolConfig.activeTool === 'freeTransform' &&
+                      'Drag any of the 8 handles to resize X/Y, drag the top circle to rotate, or drag the yellow crosshair to set the joint pivot.'}
+                    {toolConfig.activeTool === 'perspectiveWarp' &&
+                      'Drag any magenta corner pin on the stage or use the Perspective X / Y sliders above.'}
+                    {toolConfig.activeTool === 'ikBone' &&
+                      'Drag any cyan IK tip ring to pull the entire connected bone chain smoothly.'}
+                  </p>
                 )}
               </div>
             )}

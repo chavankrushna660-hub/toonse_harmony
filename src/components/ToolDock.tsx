@@ -1,31 +1,5 @@
-import React from 'react';
-import {
-  Activity,
-  Bone,
-  Brush,
-  Circle,
-  Eraser,
-  Grid2X2,
-  Hand,
-  Hexagon,
-  Lasso,
-  Minus,
-  MousePointer2,
-  Move,
-  PaintBucket,
-  PenTool,
-  Pencil,
-  Pin,
-  Pipette,
-  RotateCw,
-  Spline,
-  Square,
-  Type,
-  Waves,
-  Waypoints,
-  Wrench,
-  ZoomIn,
-} from 'lucide-react';
+import React, { useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { ToolId } from '../engine/types';
 
 interface ToolDockProps {
@@ -34,120 +8,231 @@ interface ToolDockProps {
   mobileCompact?: boolean;
 }
 
-export interface ToolDescriptor {
+type ToolGroupId = 'select' | 'draw' | 'shape' | 'deform' | 'warp' | 'view';
+
+interface ToolItem {
   id: ToolId;
   label: string;
   shortLabel: string;
   hotkey: string;
-  group: 'select' | 'draw' | 'shape' | 'paint' | 'rig' | 'view';
-  icon: React.FC<{ className?: string }>;
+  group: ToolGroupId;
+  accent?: string;
 }
 
-export const HARMONY_TOOLS: ToolDescriptor[] = [
-  { id: 'select', label: 'Select', shortLabel: 'Select', hotkey: 'V', group: 'select', icon: MousePointer2 },
-  { id: 'contour', label: 'Contour Editor', shortLabel: 'Contour', hotkey: 'A', group: 'select', icon: Spline },
-  { id: 'centerline', label: 'Centerline Editor', shortLabel: 'Center', hotkey: 'W', group: 'select', icon: Waypoints },
-  { id: 'cutter', label: 'Cutter Lasso', shortLabel: 'Cutter', hotkey: 'X', group: 'select', icon: Lasso },
+const GROUP_LABELS: Record<ToolGroupId, string> = {
+  select: 'Select & Lasso',
+  draw: 'Draw & Paint',
+  shape: 'Vector Shapes',
+  deform: 'Rig & Deformers',
+  warp: 'Transform & Retouch',
+  view: 'Stage Navigation',
+};
 
-  { id: 'brush', label: 'Vector Brush', shortLabel: 'Brush', hotkey: 'B', group: 'draw', icon: Brush },
-  { id: 'pencil', label: 'Pencil', shortLabel: 'Pencil', hotkey: 'P', group: 'draw', icon: Pencil },
-  { id: 'liquify', label: 'Liquify Brush', shortLabel: 'Liquify', hotkey: 'Q', group: 'draw', icon: Waves },
-  { id: 'eraser', label: 'Eraser', shortLabel: 'Eraser', hotkey: 'E', group: 'draw', icon: Eraser },
-  { id: 'text', label: 'Text', shortLabel: 'Text', hotkey: 'T', group: 'draw', icon: Type },
+const TOOL_ITEMS: ToolItem[] = [
+  // Selection & Lasso
+  { id: 'select', label: 'Select Object', shortLabel: 'Sel', hotkey: 'V', group: 'select' },
+  { id: 'cutter', label: 'Lasso Select (Merge)', shortLabel: 'Lasso', hotkey: 'L', group: 'select', accent: '#38BDF8' },
+  { id: 'polyLasso', label: 'Polygonal Lasso', shortLabel: 'PolyL', hotkey: 'Shift+L', group: 'select' },
+  { id: 'objectSelect', label: 'Subject Select', shortLabel: 'Subj', hotkey: 'W', group: 'select' },
+  { id: 'magicWand', label: 'Color Range Select', shortLabel: 'Color', hotkey: 'Shift+W', group: 'select' },
+  { id: 'contour', label: 'Contour Editor', shortLabel: 'Cont', hotkey: 'A', group: 'select' },
+  { id: 'centerline', label: 'Centerline Editor', shortLabel: 'Cent', hotkey: 'Shift+A', group: 'select' },
+  { id: 'penBezier', label: 'Bezier Pen', shortLabel: 'Pen', hotkey: 'P', group: 'select' },
+  { id: 'curvePull', label: 'Direct Curve Pull', shortLabel: 'Pull', hotkey: 'Shift+P', group: 'select' },
 
-  { id: 'line', label: 'Line', shortLabel: 'Line', hotkey: 'L', group: 'shape', icon: Minus },
-  { id: 'rectangle', label: 'Rectangle', shortLabel: 'Rect', hotkey: 'U', group: 'shape', icon: Square },
-  { id: 'ellipse', label: 'Ellipse', shortLabel: 'Ellipse', hotkey: 'O', group: 'shape', icon: Circle },
-  { id: 'polyline', label: 'Polyline', shortLabel: 'Polyline', hotkey: 'Y', group: 'shape', icon: PenTool },
+  // Draw & Paint
+  { id: 'brush', label: 'Vector Brush', shortLabel: 'Brush', hotkey: 'B', group: 'draw', accent: '#60A5FA' },
+  { id: 'pencil', label: 'Pencil Line', shortLabel: 'Pncl', hotkey: 'N', group: 'draw' },
+  { id: 'mixerBrush', label: 'Wet Mixer Brush', shortLabel: 'Mix', hotkey: 'Shift+B', group: 'draw' },
+  { id: 'paint', label: '1-Tap Paint Bucket', shortLabel: 'Fill', hotkey: 'G', group: 'draw', accent: '#34D399' },
+  { id: 'gradientTool', label: 'Gradient Fill', shortLabel: 'Grad', hotkey: 'Shift+G', group: 'draw' },
+  { id: 'closeGap', label: 'Close Gap Stroke', shortLabel: 'Gap', hotkey: 'C', group: 'draw' },
+  { id: 'eraser', label: 'Vector Eraser', shortLabel: 'Erase', hotkey: 'E', group: 'draw' },
+  { id: 'dropper', label: 'Color Eyedropper', shortLabel: 'Pick', hotkey: 'I', group: 'draw' },
+  { id: 'text', label: 'Text Tool', shortLabel: 'Text', hotkey: 'T', group: 'draw' },
 
-  { id: 'paint', label: 'Paint Bucket', shortLabel: 'Paint', hotkey: 'K', group: 'paint', icon: PaintBucket },
-  { id: 'closeGap', label: 'Close Gap', shortLabel: 'Close Gap', hotkey: 'C', group: 'paint', icon: Wrench },
-  { id: 'dropper', label: 'Dropper', shortLabel: 'Dropper', hotkey: 'I', group: 'paint', icon: Pipette },
+  // Vector Shapes
+  { id: 'line', label: 'Line Tool', shortLabel: 'Line', hotkey: '1', group: 'shape' },
+  { id: 'rectangle', label: 'Rectangle', shortLabel: 'Rect', hotkey: '2', group: 'shape' },
+  { id: 'ellipse', label: 'Ellipse', shortLabel: 'Oval', hotkey: '3', group: 'shape' },
+  { id: 'polyline', label: 'Polyline', shortLabel: 'Poly', hotkey: '4', group: 'shape' },
 
-  { id: 'transform', label: 'Transform Peg', shortLabel: 'Transform', hotkey: 'Shift+T', group: 'rig', icon: Move },
-  { id: 'bone', label: 'Bone / Shape-Aware Rig', shortLabel: 'Bone Rig', hotkey: 'D', group: 'rig', icon: Bone },
-  { id: 'curveDeform', label: 'Curve Deformer', shortLabel: 'Curve', hotkey: 'Shift+C', group: 'rig', icon: Activity },
-  { id: 'envelopeDeform', label: 'Envelope Deformer', shortLabel: 'Envelope', hotkey: 'Shift+E', group: 'rig', icon: Hexagon },
-  { id: 'meshWarp', label: 'Mesh Warp Grid', shortLabel: 'Mesh', hotkey: 'M', group: 'rig', icon: Grid2X2 },
-  { id: 'puppetWarp', label: 'Puppet Warp Pins', shortLabel: 'Puppet', hotkey: 'Shift+P', group: 'rig', icon: Pin },
+  // Rig & Deformers
+  { id: 'bone', label: 'Bone Rig Tool', shortLabel: 'Bone', hotkey: 'X', group: 'deform', accent: '#FACC15' },
+  { id: 'ikBone', label: 'IK Joint Pose', shortLabel: 'IK', hotkey: 'Shift+X', group: 'deform', accent: '#FACC15' },
+  { id: 'curveDeform', label: 'Curve Deformer', shortLabel: 'Curve', hotkey: 'D', group: 'deform', accent: '#C084FC' },
+  { id: 'envelopeDeform', label: 'Envelope Deformer', shortLabel: 'Env', hotkey: 'Shift+D', group: 'deform', accent: '#C084FC' },
+  { id: 'meshWarp', label: 'Mesh Warp Grid', shortLabel: 'Mesh', hotkey: 'M', group: 'deform', accent: '#C084FC' },
+  { id: 'puppetWarp', label: 'Puppet Pin Warp', shortLabel: 'Pup', hotkey: 'U', group: 'deform', accent: '#C084FC' },
+  { id: 'liquify', label: 'Liquify Sculpt', shortLabel: 'Liq', hotkey: 'Q', group: 'deform', accent: '#FB923C' },
+  { id: 'freezeMask', label: 'Liquify Freeze Mask', shortLabel: 'Frz', hotkey: 'Shift+F', group: 'deform' },
 
-  { id: 'hand', label: 'Hand Pan', shortLabel: 'Hand', hotkey: 'H', group: 'view', icon: Hand },
-  { id: 'zoom', label: 'Zoom View', shortLabel: 'Zoom', hotkey: 'Z', group: 'view', icon: ZoomIn },
-  { id: 'rotateView', label: 'Rotate Desk', shortLabel: 'Rotate', hotkey: 'R', group: 'view', icon: RotateCw },
+  // Transform & Retouch
+  { id: 'transform', label: 'Stage Transform', shortLabel: 'Trns', hotkey: 'Shift+T', group: 'warp' },
+  { id: 'freeTransform', label: 'Free Transform', shortLabel: 'FreeT', hotkey: 'Ctrl+T', group: 'warp' },
+  { id: 'perspectiveWarp', label: 'Perspective Warp', shortLabel: 'Persp', hotkey: 'Shift+V', group: 'warp' },
+  { id: 'smudge', label: 'Smudge Blend', shortLabel: 'Smdg', hotkey: 'Shift+S', group: 'warp' },
+  { id: 'cloneStamp', label: 'Clone Stamp', shortLabel: 'Clone', hotkey: 'S', group: 'warp' },
+  { id: 'spotHeal', label: 'Spot Heal / Clean', shortLabel: 'Heal', hotkey: 'J', group: 'warp' },
+  { id: 'contentAwareMove', label: 'Patch Move', shortLabel: 'Move', hotkey: 'Shift+J', group: 'warp' },
+  { id: 'cropTool', label: 'Crop / Artboard', shortLabel: 'Crop', hotkey: 'Shift+C', group: 'warp' },
+
+  // Viewport
+  { id: 'hand', label: 'Hand Pan', shortLabel: 'Pan', hotkey: 'H', group: 'view' },
+  { id: 'zoom', label: 'Zoom View', shortLabel: 'Zoom', hotkey: 'Z', group: 'view' },
+  { id: 'rotateView', label: 'Rotate Desk', shortLabel: 'Rot', hotkey: 'R', group: 'view' },
 ];
+
+const GROUP_ORDER: ToolGroupId[] = ['select', 'draw', 'shape', 'deform', 'warp', 'view'];
 
 export const ToolDock: React.FC<ToolDockProps> = ({
   activeTool,
   onSelectTool,
   mobileCompact = false,
 }) => {
+  const [expanded, setExpanded] = useState(false);
+
   if (mobileCompact) {
     return (
-      <div
-        className="grid grid-cols-4 gap-2 p-3"
-        role="toolbar"
-        aria-label="Harmony Drawing Tools"
-      >
-        {HARMONY_TOOLS.map((tool) => {
-          const Icon = tool.icon;
-          const isActive = activeTool === tool.id;
+      <div className="p-2.5 space-y-3">
+        {GROUP_ORDER.map((groupId) => {
+          const items = TOOL_ITEMS.filter((t) => t.group === groupId);
           return (
-            <button
-              key={tool.id}
-              type="button"
-              onClick={() => onSelectTool(tool.id)}
-              aria-label={tool.label}
-              aria-pressed={isActive}
-              className={`min-h-[52px] rounded-lg px-2 py-2 flex flex-col items-center justify-center gap-1 border text-[11px] font-medium transition-colors ${
-                isActive
-                  ? 'bg-[#3B82F6] border-[#60A5FA] text-white'
-                  : 'bg-[#2E2E32] border-[#3F3F46] text-[#D4D4D8] active:bg-[#3F3F46]'
-              }`}
-            >
-              <Icon className="w-4 h-4 shrink-0" />
-              <span className="truncate max-w-full leading-tight">{tool.shortLabel}</span>
-            </button>
+            <div key={groupId} className="space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF] px-1">
+                {GROUP_LABELS[groupId]}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {items.map((tool) => {
+                  const isActive = activeTool === tool.id;
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => onSelectTool(tool.id)}
+                      aria-label={tool.label}
+                      aria-pressed={isActive}
+                      className={`min-h-[40px] px-2.5 py-1.5 rounded-md border flex items-center justify-between gap-2 text-left transition-colors ${
+                        isActive
+                          ? 'bg-[#2563EB] border-[#60A5FA] text-white font-semibold'
+                          : 'bg-[#2A2A30] border-[#383842] text-[#E4E4E7] hover:bg-[#34343C]'
+                      }`}
+                    >
+                      <span className="text-[11px] leading-tight truncate">{tool.label}</span>
+                      <span className="text-[9px] font-mono text-[#A1A1AA] shrink-0">
+                        {tool.hotkey}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           );
         })}
       </div>
     );
   }
 
-  let prevGroup: string | null = null;
-
   return (
     <aside
-      className="w-12 bg-[#262629] border-r border-[#1A1A1D] flex flex-col items-center py-1.5 gap-0.5 overflow-y-auto shrink-0 select-none"
-      role="toolbar"
-      aria-label="Harmony Tools Dock"
-      aria-orientation="vertical"
+      aria-label="ToonSe Tool Dock"
+      data-testid="toonse-tool-dock"
+      data-expanded={expanded ? 'true' : 'false'}
+      className={`${
+        expanded ? 'w-[224px]' : 'w-[58px]'
+      } bg-[#242428] border-r border-[#161618] flex flex-col shrink-0 select-none transition-[width] duration-150 overflow-hidden`}
     >
-      {HARMONY_TOOLS.map((tool) => {
-        const Icon = tool.icon;
-        const isActive = activeTool === tool.id;
-        const showDivider = prevGroup !== null && prevGroup !== tool.group;
-        prevGroup = tool.group;
+      {/* Expand / Collapse Tool Names Toggle */}
+      <div className="p-1.5 border-b border-[#18181C] shrink-0">
+        <button
+          type="button"
+          data-testid="tool-dock-expand-btn"
+          aria-expanded={expanded}
+          aria-label={expanded ? 'Collapse Tool Names' : 'Expand Tool Names'}
+          title={expanded ? 'Collapse tool dock' : 'Expand dock to view full tool names'}
+          onClick={() => setExpanded((v) => !v)}
+          className="w-full h-8 px-2 rounded bg-[#2E2E35] hover:bg-[#3B3B45] border border-[#3F3F4A] text-[#F4F4F5] flex items-center justify-between gap-1 text-[11px] font-medium transition-colors"
+        >
+          {expanded ? (
+            <>
+              <span className="truncate">Tool Names</span>
+              <ChevronLeft className="w-3.5 h-3.5 shrink-0 text-[#9CA3AF]" />
+            </>
+          ) : (
+            <span className="w-full flex items-center justify-center gap-0.5 text-[10px]">
+              <span>Tools</span>
+              <ChevronRight className="w-3 h-3 shrink-0 text-[#9CA3AF]" />
+            </span>
+          )}
+        </button>
+      </div>
 
-        return (
-          <React.Fragment key={tool.id}>
-            {showDivider && <div className="w-7 h-px bg-[#3F3F46] my-1 shrink-0" />}
-            <button
-              type="button"
-              onClick={() => onSelectTool(tool.id)}
-              aria-label={tool.label}
-              aria-pressed={isActive}
-              title={`${tool.label} (${tool.hotkey})`}
-              className={`w-9 h-9 rounded flex items-center justify-center transition-colors shrink-0 ${
-                isActive
-                  ? 'bg-[#3B82F6] text-white shadow-sm'
-                  : 'text-[#B4B4BC] hover:bg-[#38383E] hover:text-white'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-            </button>
-          </React.Fragment>
-        );
-      })}
+      {/* Scrollable Tool List */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-1.5 py-2 space-y-2.5">
+        {GROUP_ORDER.map((groupId, gIdx) => {
+          const items = TOOL_ITEMS.filter((t) => t.group === groupId);
+          return (
+            <div key={groupId} className="space-y-1">
+              {expanded ? (
+                <div className="px-1.5 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#8E8E98]">
+                  {GROUP_LABELS[groupId]}
+                </div>
+              ) : (
+                gIdx > 0 && <div className="w-7 h-px bg-[#383842] mx-auto my-1" aria-hidden="true" />
+              )}
+
+              {items.map((tool) => {
+                const isActive = activeTool === tool.id;
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    data-testid={`tool-btn-${tool.id}`}
+                    onClick={() => onSelectTool(tool.id)}
+                    aria-label={`${tool.label} (${tool.hotkey})`}
+                    aria-pressed={isActive}
+                    title={`${tool.label} (${tool.hotkey})`}
+                    className={`w-full rounded transition-colors flex items-center ${
+                      expanded
+                        ? 'h-8 px-2 justify-between gap-2 text-left'
+                        : 'h-8 px-1 justify-center text-center'
+                    } ${
+                      isActive
+                        ? 'bg-[#2563EB] text-white font-semibold'
+                        : 'text-[#D4D4D8] hover:bg-[#32323A] hover:text-white'
+                    }`}
+                  >
+                    {expanded ? (
+                      <>
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{
+                              backgroundColor: isActive ? '#FFFFFF' : tool.accent || '#6B7280',
+                            }}
+                          />
+                          <span className="text-[11px] truncate">{tool.label}</span>
+                        </span>
+                        <span
+                          className={`text-[9px] font-mono shrink-0 ${
+                            isActive ? 'text-blue-100' : 'text-[#8E8E98]'
+                          }`}
+                        >
+                          {tool.hotkey}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-[10px] font-medium tracking-tight leading-none truncate">
+                        {tool.shortLabel}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
     </aside>
   );
 };

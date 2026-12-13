@@ -7,6 +7,7 @@ import {
 } from './deformers';
 import {
   applyMatrix,
+  computePerspectiveQuadFromTilt,
   evaluateLayerStateAtFrame,
   evaluateWorldTransform,
   getExposedDrawingId,
@@ -19,10 +20,19 @@ import {
   hasActive3DTransform,
   mat4Identity,
   mat4Multiply,
+  mat4Translate,
   projectStrokePoints3D,
   projectWorldPoint3D,
   transformToMat4,
 } from './projection3d';
+import { computeDeterministic3DParticles } from './vfxAndObjects';
+import {
+  applyHomographyToPoint,
+  computeHomography3x3,
+  getCachedImage,
+  Homography3x3,
+  renderWarpedRasterImage,
+} from './rasterEngine';
 import {
   AnimationScene,
   ArtSubLayerId,
@@ -54,6 +64,16 @@ export interface StageRenderOverlays {
   boneDraft: { x: number; y: number; endX: number; endY: number } | null;
   symmetry?: SymmetryMode;
   selectedPinId?: string | null;
+  // === Strictly Additive Pro Tool Stage Overlays ===
+  cloneSource?: Point2D | null;
+  cropBox?: { x: number; y: number; width: number; height: number } | null;
+  penPoints?: Point2D[];
+  selectionPolygon?: Point2D[];
+  selectionMaskUrl?: string | null;
+  curvePullHover?: Point2D | null;
+  gradientDraft?: { start: Point2D; end: Point2D } | null;
+  freeTransformPivotVisible?: boolean;
+  onImageLoaded?: () => void;
 }
 
 const SUBLAYER_ORDER: ArtSubLayerId[] = ['underlay', 'colour', 'line', 'overlay'];
@@ -150,6 +170,54 @@ function resolveShapeTweenedStrokes(
   return baseStrokes;
 }
 
+let scratchCanvasA: HTMLCanvasElement | null = null;
+let scratchCanvasB: HTMLCanvasElement | null = null;
+
+function getScratchCanvas(slot: 'A' | 'B', w: number, h: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  let c = slot === 'A' ? scratchCanvasA : scratchCanvasB;
+  if (!c) {
+    c = document.createElement('canvas');
+    if (slot === 'A') scratchCanvasA = c;
+    else scratchCanvasB = c;
+  }
+  if (c.width !== w || c.height !== h) {
+    c.width = w;
+    c.height = h;
+  }
+  const sctx = c.getContext('2d');
+  if (sctx) sctx.clearRect(0, 0, w, h);
+  return c;
+}
+
+export function evaluatePerspectiveCorners(
+  layer: StudioLayer,
+  frame: number
+): [Point2D, Point2D, Point2D, Point2D] | null {
+  if (!layer.perspectiveWarp) return null;
+  const rest = layer.perspectiveWarp.restCorners;
+  const kfs = layer.keyframes
+    .filter((k) => k.perspectiveCorners && k.perspectiveCorners.length === 4)
+    .sort((a, b) => a.frame - b.frame);
+  if (kfs.length === 0) return rest;
+  if (frame <= kfs[0].frame) return kfs[0].perspectiveCorners!;
+  if (frame >= kfs[kfs.length - 1].frame) return kfs[kfs.length - 1].perspectiveCorners!;
+  for (let i = 0; i < kfs.length - 1; i++) {
+    const a = kfs[i];
+    const b = kfs[i + 1];
+    if (frame >= a.frame && frame <= b.frame) {
+      const t = (frame - a.frame) / Math.max(1, b.frame - a.frame);
+      const ca = a.perspectiveCorners!;
+      const cb = b.perspectiveCorners!;
+      return [0, 1, 2, 3].map((idx) => ({
+        x: ca[idx].x + (cb[idx].x - ca[idx].x) * t,
+        y: ca[idx].y + (cb[idx].y - ca[idx].y) * t,
+      })) as [Point2D, Point2D, Point2D, Point2D];
+    }
+  }
+  return rest;
+}
+
 function drawDrawingCell(
   ctx: CanvasRenderingContext2D,
   layer: StudioLayer,
@@ -162,6 +230,7 @@ function drawDrawingCell(
     opacityMultiplier?: number;
     showInvisibleStrokes?: boolean;
     onlySubLayer?: ArtSubLayerId;
+    homography?: Homography3x3 | null;
     project3D?: {
       worldMat: ReturnType<typeof mat4Identity>;
       camera: Transform2D;
@@ -171,12 +240,27 @@ function drawDrawingCell(
     };
   }
 ) {
+  const targetDeformSet =
+    layer.deformerTargetStrokeIds && layer.deformerTargetStrokeIds.length > 0
+      ? new Set(layer.deformerTargetStrokeIds)
+      : null;
+
   const subLayers = options?.onlySubLayer ? [options.onlySubLayer] : SUBLAYER_ORDER;
   for (const sub of subLayers) {
     const rawStrokes = resolveShapeTweenedStrokes(layer, frame, sub, cell.art[sub] || []);
     if (!rawStrokes || rawStrokes.length === 0) continue;
     for (const stroke of rawStrokes) {
-      let pts = applyAllDeformersToStrokePoints(stroke.points, deformState);
+      const shouldDeform = !targetDeformSet || targetDeformSet.has(stroke.id);
+      let pts = shouldDeform
+        ? applyAllDeformersToStrokePoints(stroke.points, deformState)
+        : stroke.points;
+      if (options?.homography) {
+        const H = options.homography;
+        pts = pts.map((p) => {
+          const mapped = applyHomographyToPoint(H, p);
+          return { ...p, x: mapped.x, y: mapped.y };
+        });
+      }
       let adjustedStroke = stroke;
 
       if (options?.project3D) {
@@ -332,11 +416,13 @@ export function renderSceneFrameToContext(
       : { localTransform: { ...DEFAULT_TRANSFORM }, matrix: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 } };
   const camera3DActive = workspaceView === 'camera' && hasActive3DTransform(cameraState.localTransform);
 
-  const anySolo = scene.layers.some((l) => l.type === 'drawing' && l.solo);
+  const anySolo = scene.layers.some(
+    (l) => (l.type === 'drawing' || l.type === 'image') && l.solo
+  );
 
   // Build render list with 3D world Z so Harmony Multiplane Depth Sorting works automatically!
   const rawDrawingLayers = [...scene.layers]
-    .filter((l) => l.type === 'drawing')
+    .filter((l) => l.type === 'drawing' || l.type === 'image' || l.type === 'adjustment')
     .reverse()
     .map((layer, stackIdx) => {
       const m3 = evaluateWorldMat4(layer, scene.layers, frame, scene.width, scene.height);
@@ -408,32 +494,61 @@ export function renderSceneFrameToContext(
     }
   }
 
-  // 2. Main visible layers (2D fast path or 3D multiplane perspective path)
-  for (const entry of rawDrawingLayers) {
+  // Helper that draws one drawing or image layer onto a given target Canvas2D context
+  const renderSingleVisualLayer = (
+    targetCtx: CanvasRenderingContext2D,
+    entry: (typeof rawDrawingLayers)[number],
+    alphaOverride?: number
+  ) => {
     const { layer, mat4, uses3D } = entry;
-    if (!layer.visible) continue;
-    if (anySolo && !layer.solo) continue;
-    if (workspaceView === 'drawing' && activeLayerId && layer.id !== activeLayerId && !options?.lightTable) {
-      continue;
-    }
-
-    const cellId = getExposedDrawingId(layer, frame);
+    const cellId = layer.type === 'drawing' ? getExposedDrawingId(layer, frame) : null;
     const cell = cellId ? layer.drawings[cellId] : undefined;
     const hasLiveHere = options?.liveStroke && options.liveStroke.layerId === layer.id;
-    if (!cell && !hasLiveHere) continue;
+    const imgEl = layer.type === 'image' && layer.imageDataUrl ? getCachedImage(layer.imageDataUrl) : null;
+    if (!cell && !hasLiveHere && !imgEl) return;
 
     const world = evaluateWorldTransform(layer, scene.layers, frame);
     const mcOffset = mc && mc.targetLayerId === layer.id ? { x: mc.x, y: mc.y } : undefined;
     const deformState = interpolateDeformerKeyframes(layer, frame, world.boneAngles, mcOffset);
     const usePerspective = workspaceView === 'camera' && (uses3D || camera3DActive);
+    const perspCorners = evaluatePerspectiveCorners(layer, frame);
+    let homography =
+      layer.perspectiveWarp && perspCorners
+        ? computeHomography3x3(layer.perspectiveWarp.restCorners, perspCorners)
+        : null;
 
-    ctx.save();
+    // Also support real projective Perspective X / Perspective Y transform sliders!
+    const pxTilt = world.localTransform.perspectiveX || 0;
+    const pyTilt = world.localTransform.perspectiveY || 0;
+    if (!homography && (Math.abs(pxTilt) > 0.5 || Math.abs(pyTilt) > 0.5)) {
+      const allCellStrokes = cell
+        ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay]
+        : [];
+      const tiltBounds =
+        layer.type === 'image'
+          ? {
+              minX: 0,
+              minY: 0,
+              maxX: layer.imageWidth || scene.width,
+              maxY: layer.imageHeight || scene.height,
+            }
+          : getStrokesBounds(allCellStrokes) ?? {
+              minX: 0,
+              minY: 0,
+              maxX: scene.width,
+              maxY: scene.height,
+            };
+      const quad = computePerspectiveQuadFromTilt(tiltBounds, pxTilt, pyTilt);
+      homography = computeHomography3x3(quad.restCorners, quad.posedCorners);
+    }
+
+    targetCtx.save();
     if (workspaceView === 'camera' && !usePerspective) {
       if (cameraLayer) {
         const invCam = invertMatrix(cameraState.matrix);
-        ctx.transform(invCam.a, invCam.b, invCam.c, invCam.d, invCam.e, invCam.f);
+        targetCtx.transform(invCam.a, invCam.b, invCam.c, invCam.d, invCam.e, invCam.f);
       }
-      ctx.transform(
+      targetCtx.transform(
         world.matrix.a,
         world.matrix.b,
         world.matrix.c,
@@ -446,30 +561,30 @@ export function renderSceneFrameToContext(
     const isDimmedByLightTable =
       Boolean(options?.lightTable) && Boolean(activeLayerId) && layer.id !== activeLayerId;
 
-    ctx.globalCompositeOperation = layer.blendMode || 'source-over';
-    let alpha = world.opacity * (isDimmedByLightTable ? 0.25 : 1);
+    targetCtx.globalCompositeOperation = layer.blendMode || 'source-over';
+    let alpha = alphaOverride ?? world.opacity * (isDimmedByLightTable ? 0.25 : 1);
 
     // Harmony / Photoshop Layer FX
     if (layer.effect && layer.effect.enabled) {
       const fx = layer.effect;
       if (fx.type === 'blur' && fx.blurRadius > 0) {
-        ctx.filter = `blur(${fx.blurRadius}px)`;
+        targetCtx.filter = `blur(${fx.blurRadius}px)`;
       } else if (fx.type === 'shadow') {
-        ctx.shadowColor = fx.shadowColor || 'rgba(0,0,0,0.45)';
-        ctx.shadowBlur = Math.max(4, fx.blurRadius);
-        ctx.shadowOffsetX = fx.shadowOffsetX;
-        ctx.shadowOffsetY = fx.shadowOffsetY;
+        targetCtx.shadowColor = fx.shadowColor || 'rgba(0,0,0,0.45)';
+        targetCtx.shadowBlur = Math.max(4, fx.blurRadius);
+        targetCtx.shadowOffsetX = fx.shadowOffsetX;
+        targetCtx.shadowOffsetY = fx.shadowOffsetY;
       } else if (fx.type === 'glow') {
-        ctx.shadowColor = fx.glowColor || '#F59E0B';
-        ctx.shadowBlur = Math.max(8, fx.glowStrength * 2);
-        ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = 0;
+        targetCtx.shadowColor = fx.glowColor || '#F59E0B';
+        targetCtx.shadowBlur = Math.max(8, fx.glowStrength * 2);
+        targetCtx.shadowOffsetX = 0;
+        targetCtx.shadowOffsetY = 0;
       } else if (fx.type === 'transparency') {
         alpha *= fx.alphaScale;
       } else if (fx.type === 'colorScale') {
-        ctx.filter = `brightness(${fx.redScale}) saturate(${fx.greenScale})`;
+        targetCtx.filter = `brightness(${fx.redScale}) saturate(${fx.greenScale})`;
       } else if (fx.type === 'hueSat') {
-        ctx.filter = `hue-rotate(${fx.hueRotate ?? 0}deg) saturate(${fx.saturate ?? 1}) contrast(${fx.contrast ?? 1})`;
+        targetCtx.filter = `hue-rotate(${fx.hueRotate ?? 0}deg) saturate(${fx.saturate ?? 1}) contrast(${fx.contrast ?? 1})`;
       }
     }
 
@@ -483,12 +598,223 @@ export function renderSceneFrameToContext(
         }
       : undefined;
 
+    // Raster / PNG Image Layer rendering (supports Perspective Warp + Puppet/Mesh/Bone Warps!)
+    if (imgEl) {
+      targetCtx.save();
+      targetCtx.globalAlpha = Math.max(0, Math.min(1, alpha));
+      const iw = layer.imageWidth || imgEl.naturalWidth || scene.width;
+      const ih = layer.imageHeight || imgEl.naturalHeight || scene.height;
+      const needsMeshWarp =
+        Boolean(homography) ||
+        deformState.puppetPins.length > 0 ||
+        Boolean(deformState.meshGrid && deformState.meshPosed) ||
+        deformState.posedBones.length > 0 ||
+        Boolean(deformState.envelopePosed) ||
+        Boolean(deformState.curvePosedTable);
+
+      if (needsMeshWarp) {
+        renderWarpedRasterImage(
+          targetCtx,
+          imgEl,
+          iw,
+          ih,
+          (pt) => {
+            const deformed = applyAllDeformersToStrokePoints(
+              [{ x: pt.x, y: pt.y, pressure: 1 }],
+              deformState
+            )[0];
+            return homography ? applyHomographyToPoint(homography, deformed) : { x: deformed.x, y: deformed.y };
+          },
+          10
+        );
+      } else {
+        targetCtx.drawImage(imgEl, 0, 0, iw, ih);
+      }
+      targetCtx.restore();
+    }
+
+    const vfx3D = layer.vfx3D?.enabled ? layer.vfx3D : null;
+    const scaleZ = world.localTransform.scaleZ ?? 1;
+
+    // 3D VFX Rim Glow
+    if (vfx3D && vfx3D.glowIntensity > 0 && (!layer.effect || !layer.effect.enabled)) {
+      targetCtx.shadowColor = vfx3D.glowColor || '#38BDF8';
+      targetCtx.shadowBlur = Math.max(4, vfx3D.glowIntensity * 0.45);
+      targetCtx.shadowOffsetX = 0;
+      targetCtx.shadowOffsetY = 0;
+    }
+
+    // 3D VFX Extrude Depth Slices behind vector artwork
+    if (vfx3D && vfx3D.extrudeDepth > 0 && cell) {
+      const slices = Math.max(1, Math.min(10, Math.round((vfx3D.extrudeDepth * scaleZ) / 4)));
+      const totalDepth = vfx3D.extrudeDepth * scaleZ * 1.8;
+      for (let s = slices; s >= 1; s--) {
+        const zOff = (s / slices) * totalDepth;
+        if (project3DConfig) {
+          drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
+            tintOverride: '#1E293B',
+            opacityMultiplier: alpha * (0.18 + (1 - s / slices) * 0.22),
+            showInvisibleStrokes: false,
+            homography,
+            project3D: {
+              ...project3DConfig,
+              worldMat: mat4Multiply(project3DConfig.worldMat, mat4Translate(0, 0, zOff)),
+            },
+          });
+        } else {
+          targetCtx.save();
+          targetCtx.translate(s * 1.4, s * 1.4);
+          drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
+            tintOverride: '#1E293B',
+            opacityMultiplier: alpha * 0.22,
+            showInvisibleStrokes: false,
+            homography,
+          });
+          targetCtx.restore();
+        }
+      }
+    }
+
+    // 3D VFX Chromatic Aberration Split
+    if (vfx3D && vfx3D.chromaticAberration > 0 && cell) {
+      const shift = vfx3D.chromaticAberration * 0.7;
+      targetCtx.save();
+      targetCtx.globalCompositeOperation = 'screen';
+      if (project3DConfig) {
+        drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
+          tintOverride: '#EF4444',
+          opacityMultiplier: alpha * 0.4,
+          homography,
+          project3D: {
+            ...project3DConfig,
+            worldMat: mat4Multiply(project3DConfig.worldMat, mat4Translate(-shift, 0, -1)),
+          },
+        });
+        drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
+          tintOverride: '#06B6D4',
+          opacityMultiplier: alpha * 0.4,
+          homography,
+          project3D: {
+            ...project3DConfig,
+            worldMat: mat4Multiply(project3DConfig.worldMat, mat4Translate(shift, 0, -1)),
+          },
+        });
+      } else {
+        targetCtx.save();
+        targetCtx.translate(-shift, 0);
+        drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
+          tintOverride: '#EF4444',
+          opacityMultiplier: alpha * 0.4,
+          homography,
+        });
+        targetCtx.restore();
+        targetCtx.save();
+        targetCtx.translate(shift, 0);
+        drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
+          tintOverride: '#06B6D4',
+          opacityMultiplier: alpha * 0.4,
+          homography,
+        });
+        targetCtx.restore();
+      }
+      targetCtx.restore();
+    }
+
     if (cell) {
-      drawDrawingCell(ctx, layer, frame, cell, paletteMap, deformState, {
+      drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
         opacityMultiplier: alpha,
         showInvisibleStrokes: options?.showInvisibleStrokes && layer.id === activeLayerId,
+        homography,
         project3D: project3DConfig,
       });
+    }
+
+    // 3D VFX Volumetric Light & Animated Particles (renders in Camera & Exported Video!)
+    if (vfx3D) {
+      const allLayerStrokes = cell
+        ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay]
+        : [];
+      const b = getStrokesBounds(allLayerStrokes) ?? {
+        minX: scene.width * 0.25,
+        minY: scene.height * 0.25,
+        maxX: scene.width * 0.75,
+        maxY: scene.height * 0.75,
+        width: scene.width * 0.5,
+        height: scene.height * 0.5,
+        cx: scene.width * 0.5,
+        cy: scene.height * 0.5,
+      };
+
+      if (vfx3D.lightIntensity > 2) {
+        const centerPt = project3DConfig
+          ? projectWorldPoint3D(
+              applyMat4ToPoint3D(project3DConfig.worldMat, { x: b.cx, y: b.cy, z: 0 }),
+              project3DConfig.camera,
+              project3DConfig.sceneW,
+              project3DConfig.sceneH,
+              project3DConfig.focalLength
+            )
+          : { x: b.cx, y: b.cy };
+        const angRad = ((vfx3D.lightAngle || -35) * Math.PI) / 180;
+        const grad = targetCtx.createRadialGradient(
+          centerPt.x + Math.cos(angRad) * 180,
+          centerPt.y + Math.sin(angRad) * 180,
+          10,
+          centerPt.x,
+          centerPt.y,
+          Math.max(160, Math.max(b.width, b.height) * 0.9)
+        );
+        grad.addColorStop(0, `rgba(255, 250, 225, ${(vfx3D.lightIntensity / 100) * 0.3})`);
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        targetCtx.save();
+        targetCtx.shadowBlur = 0;
+        targetCtx.globalCompositeOperation = 'screen';
+        targetCtx.fillStyle = grad;
+        targetCtx.beginPath();
+        targetCtx.arc(centerPt.x, centerPt.y, Math.max(160, Math.max(b.width, b.height)), 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.restore();
+      }
+
+      if (vfx3D.preset !== 'none') {
+        const particles = computeDeterministic3DParticles(vfx3D, frame, b);
+        targetCtx.save();
+        targetCtx.shadowBlur = 0;
+        targetCtx.globalCompositeOperation =
+          vfx3D.preset === 'snow' || vfx3D.preset === 'rain' ? 'source-over' : 'lighter';
+        for (const pt of particles) {
+          let sx = pt.x;
+          let sy = pt.y;
+          let sc = 1;
+          if (project3DConfig) {
+            const p3 = projectWorldPoint3D(
+              applyMat4ToPoint3D(project3DConfig.worldMat, { x: pt.x, y: pt.y, z: pt.z }),
+              project3DConfig.camera,
+              project3DConfig.sceneW,
+              project3DConfig.sceneH,
+              project3DConfig.focalLength
+            );
+            sx = p3.x;
+            sy = p3.y;
+            sc = p3.scale;
+          }
+          targetCtx.globalAlpha = Math.max(0.05, Math.min(1, pt.alpha * alpha));
+          targetCtx.fillStyle = pt.color;
+          targetCtx.strokeStyle = pt.color;
+          if (vfx3D.preset === 'rain' || vfx3D.preset === 'sparks') {
+            targetCtx.lineWidth = Math.max(1, pt.size * 0.7 * sc);
+            targetCtx.beginPath();
+            targetCtx.moveTo(sx, sy);
+            targetCtx.lineTo(sx - pt.vx * sc, sy - pt.vy * sc);
+            targetCtx.stroke();
+          } else {
+            targetCtx.beginPath();
+            targetCtx.arc(sx, sy, Math.max(1.2, pt.size * sc), 0, Math.PI * 2);
+            targetCtx.fill();
+          }
+        }
+        targetCtx.restore();
+      }
     }
 
     if (hasLiveHere && options?.liveStroke) {
@@ -502,14 +828,122 @@ export function renderSceneFrameToContext(
             project3DConfig.focalLength
           ).points
         : options.liveStroke.stroke.points;
-      renderVectorStroke(ctx, options.liveStroke.stroke, paletteMap, {
+      renderVectorStroke(targetCtx, options.liveStroke.stroke, paletteMap, {
         overridePoints: livePts,
         opacityMultiplier: alpha,
         showInvisibleStrokes: options?.showInvisibleStrokes,
       });
     }
 
-    ctx.restore();
+    targetCtx.restore();
+  };
+
+  // 2. Main visible layers (2D fast path, 3D multiplane, Raster PNG, Clipping Masks, Layer Masks, Adjustment Layers)
+  const entryById = new Map(rawDrawingLayers.map((e) => [e.layer.id, e]));
+
+  for (const entry of rawDrawingLayers) {
+    const { layer } = entry;
+    if (!layer.visible) continue;
+    if (anySolo && !layer.solo && layer.type !== 'adjustment') continue;
+    if (
+      workspaceView === 'drawing' &&
+      activeLayerId &&
+      layer.id !== activeLayerId &&
+      !options?.lightTable &&
+      layer.type !== 'adjustment'
+    ) {
+      continue;
+    }
+
+    // Non-Destructive Photoshop Adjustment Layer (Hue/Saturation, Solid Color, Brightness/Contrast)
+    if (layer.type === 'adjustment' && layer.adjustment) {
+      const adj = layer.adjustment;
+      const buf = getScratchCanvas('A', scene.width, scene.height);
+      if (buf) {
+        const bctx = buf.getContext('2d');
+        if (bctx) {
+          bctx.save();
+          if (adj.kind === 'hueSat') {
+            const sat = Math.max(0, 1 + adj.saturation / 100);
+            const lit = Math.max(0.1, 1 + adj.lightness / 100);
+            bctx.filter = `hue-rotate(${adj.hue}deg) saturate(${sat}) brightness(${lit})`;
+            bctx.drawImage(ctx.canvas, 0, 0, scene.width, scene.height);
+          } else if (adj.kind === 'brightnessContrast') {
+            const br = Math.max(0.1, 1 + adj.brightness / 100);
+            const ct = Math.max(0.1, 1 + adj.contrast / 100);
+            bctx.filter = `brightness(${br}) contrast(${ct})`;
+            bctx.drawImage(ctx.canvas, 0, 0, scene.width, scene.height);
+          } else if (adj.kind === 'solidColor') {
+            bctx.fillStyle = adj.solidColor || '#3B82F6';
+            bctx.fillRect(0, 0, scene.width, scene.height);
+          }
+          bctx.restore();
+
+          // Restrict strictly to Layer Mask (from Magic Wand / Color Range / Lasso!) if present
+          if (layer.maskDataUrl) {
+            const maskImg = getCachedImage(layer.maskDataUrl);
+            if (maskImg) {
+              bctx.save();
+              bctx.globalCompositeOperation = layer.maskInverted ? 'destination-out' : 'destination-in';
+              bctx.drawImage(maskImg, 0, 0, scene.width, scene.height);
+              bctx.restore();
+            }
+          }
+
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, adj.opacity));
+          ctx.globalCompositeOperation = adj.kind === 'solidColor' ? 'color' : layer.blendMode || 'source-over';
+          ctx.drawImage(buf, 0, 0, scene.width, scene.height);
+          ctx.restore();
+        }
+      }
+      continue;
+    }
+
+    const needsClipping = Boolean(layer.clippedToLayerId && entryById.has(layer.clippedToLayerId));
+    const needsMask = Boolean(layer.maskDataUrl);
+
+    if (!needsClipping && !needsMask) {
+      renderSingleVisualLayer(ctx, entry);
+    } else {
+      const layerBuf = getScratchCanvas('A', scene.width, scene.height);
+      const maskBuf = getScratchCanvas('B', scene.width, scene.height);
+      if (layerBuf && maskBuf) {
+        const lctx = layerBuf.getContext('2d');
+        const mctx = maskBuf.getContext('2d');
+        if (lctx && mctx) {
+          renderSingleVisualLayer(lctx, entry);
+
+          // Apply Photoshop Clipping Mask against base layer (e.g. Iris clipped to Eye White Sclera!)
+          if (needsClipping && layer.clippedToLayerId) {
+            const baseEntry = entryById.get(layer.clippedToLayerId);
+            if (baseEntry) {
+              renderSingleVisualLayer(mctx, baseEntry, 1);
+              lctx.save();
+              lctx.globalCompositeOperation = 'destination-in';
+              lctx.drawImage(maskBuf, 0, 0, scene.width, scene.height);
+              lctx.restore();
+            }
+          }
+
+          // Apply Layer Mask PNG (Select & Mask)
+          if (needsMask && layer.maskDataUrl) {
+            const maskImg = getCachedImage(layer.maskDataUrl);
+            if (maskImg) {
+              lctx.save();
+              lctx.globalCompositeOperation = layer.maskInverted ? 'destination-out' : 'destination-in';
+              lctx.drawImage(maskImg, 0, 0, scene.width, scene.height);
+              lctx.restore();
+            }
+          }
+
+          ctx.save();
+          ctx.globalCompositeOperation = layer.blendMode || 'source-over';
+          ctx.drawImage(layerBuf, 0, 0, scene.width, scene.height);
+          ctx.restore();
+        }
+      }
+    }
   }
 }
 
@@ -609,8 +1043,8 @@ export function renderInteractiveStage(
       for (let f = 1; f <= scene.totalFrames; f++) {
         const wAtF = evaluateWorldTransform(activeLayer, scene.layers, f);
         const pt = applyMatrix(wAtF.matrix, {
-          x: scene.width * 0.5 + wAtF.localTransform.pivotX,
-          y: scene.height * 0.5 + wAtF.localTransform.pivotY,
+          x: wAtF.localTransform.pivotX || scene.width * 0.5,
+          y: wAtF.localTransform.pivotY || scene.height * 0.5,
         });
         if (f === 1) ctx.moveTo(pt.x, pt.y);
         else ctx.lineTo(pt.x, pt.y);
@@ -620,8 +1054,8 @@ export function renderInteractiveStage(
       for (const kf of activeLayer.keyframes) {
         const wAtKf = evaluateWorldTransform(activeLayer, scene.layers, kf.frame);
         const pt = applyMatrix(wAtKf.matrix, {
-          x: scene.width * 0.5 + wAtKf.localTransform.pivotX,
-          y: scene.height * 0.5 + wAtKf.localTransform.pivotY,
+          x: wAtKf.localTransform.pivotX || scene.width * 0.5,
+          y: wAtKf.localTransform.pivotY || scene.height * 0.5,
         });
         ctx.fillStyle = kf.frame === frame ? '#3B82F6' : '#F59E0B';
         ctx.beginPath();
@@ -700,27 +1134,95 @@ export function renderInteractiveStage(
       ctx.stroke();
     }
 
-    // Select Bounding Box
-    if (overlays.activeTool === 'select' && cell && overlays.selectedStrokeIds.length > 0) {
-      const subStrokes = cell.art[overlays.activeSubLayer];
-      const selected = subStrokes.filter((s) => overlays.selectedStrokeIds.includes(s.id));
+    // Universal Instant Selection 8-Handle Bounding Box + Top Rotation Handle!
+    // Shown automatically whenever drawn strokes are selected (or for unified Single Objects!)
+    const showSelectionBox =
+      cell &&
+      (overlays.selectedStrokeIds.length > 0 || Boolean(activeLayer.isUnifiedObject)) &&
+      overlays.activeTool !== 'transform' &&
+      overlays.activeTool !== 'freeTransform' &&
+      overlays.activeTool !== 'contour' &&
+      overlays.activeTool !== 'centerline' &&
+      overlays.activeTool !== 'cropTool';
+
+    if (showSelectionBox && cell) {
+      const allCellStrokes = [
+        ...cell.art.underlay,
+        ...cell.art.colour,
+        ...cell.art.line,
+        ...cell.art.overlay,
+      ];
+      const selected = activeLayer.isUnifiedObject
+        ? allCellStrokes
+        : allCellStrokes.filter((s) => overlays.selectedStrokeIds.includes(s.id));
       const b = getStrokesBounds(selected);
       if (b) {
-        ctx.strokeStyle = '#3B82F6';
-        ctx.lineWidth = 1.5 / view.zoom;
-        ctx.strokeRect(b.minX - 4, b.minY - 4, b.width + 8, b.height + 8);
-        const hs = 7 / view.zoom;
-        const handles = [
-          { x: b.minX - 4, y: b.minY - 4 },
-          { x: b.maxX + 4, y: b.minY - 4 },
-          { x: b.maxX + 4, y: b.maxY + 4 },
-          { x: b.minX - 4, y: b.maxY + 4 },
+        const pad = 6;
+        const x0 = b.minX - pad;
+        const y0 = b.minY - pad;
+        const x1 = b.maxX + pad;
+        const y1 = b.maxY + pad;
+        const cx = (x0 + x1) * 0.5;
+        const cy = (y0 + y1) * 0.5;
+
+        ctx.save();
+        ctx.strokeStyle = activeLayer.isUnifiedObject ? '#22C55E' : '#38BDF8';
+        ctx.lineWidth = 1.6 / view.zoom;
+        ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+
+        // 8 Resize Handles (NW, N, NE, E, SE, S, SW, W)
+        const handles8: Point2D[] = [
+          { x: x0, y: y0 },
+          { x: cx, y: y0 },
+          { x: x1, y: y0 },
+          { x: x1, y: cy },
+          { x: x1, y: y1 },
+          { x: cx, y: y1 },
+          { x: x0, y: y1 },
+          { x: x0, y: cy },
         ];
+        const hs = 8 / view.zoom;
         ctx.fillStyle = '#FFFFFF';
-        for (const h of handles) {
+        ctx.strokeStyle = activeLayer.isUnifiedObject ? '#16A34A' : '#0284C7';
+        ctx.lineWidth = 1.5 / view.zoom;
+        for (const h of handles8) {
           ctx.fillRect(h.x - hs * 0.5, h.y - hs * 0.5, hs, hs);
           ctx.strokeRect(h.x - hs * 0.5, h.y - hs * 0.5, hs, hs);
         }
+
+        // Top Rotation Stalk + Circular Rotation Handle
+        const rotY = y0 - 28 / view.zoom;
+        ctx.strokeStyle = activeLayer.isUnifiedObject ? '#22C55E' : '#38BDF8';
+        ctx.beginPath();
+        ctx.moveTo(cx, y0);
+        ctx.lineTo(cx, rotY);
+        ctx.stroke();
+
+        ctx.fillStyle = activeLayer.isUnifiedObject ? '#22C55E' : '#38BDF8';
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.5 / view.zoom;
+        ctx.beginPath();
+        ctx.arc(cx, rotY, 6 / view.zoom, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Drawing Name Tag at bottom-left of bounding box (pure clean studio text, zero emoji)
+        ctx.font = `600 ${Math.max(10, 11 / view.zoom)}px Inter, sans-serif`;
+        const badges = [
+          activeLayer.isUnifiedObject ? '[1 Object]' : '',
+          activeLayer.in3DSpace ? '[3D]' : '',
+          activeLayer.rigLocked ? '[Rigged]' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        const tagText = badges ? `${activeLayer.name} ${badges}` : activeLayer.name;
+        const tw = ctx.measureText(tagText).width + 10 / view.zoom;
+        const th = 16 / view.zoom;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.fillRect(x0, y1 + 4 / view.zoom, tw, th);
+        ctx.fillStyle = activeLayer.isUnifiedObject ? '#86EFAC' : '#7DD3FC';
+        ctx.fillText(tagText, x0 + 5 / view.zoom, y1 + 15.5 / view.zoom);
+        ctx.restore();
       }
     }
 
@@ -983,23 +1485,382 @@ export function renderInteractiveStage(
       ctx.setLineDash([]);
     }
 
+    // === STRICTLY ADDITIVE PRO TOOL OVERLAYS ===
+    // 1. Free Transform (Ctrl+T) with 8 Handles + Draggable Reference Pivot Crosshair
+    if (overlays.activeTool === 'freeTransform') {
+      const allStrokes = cell
+        ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay]
+        : [];
+      const b =
+        activeLayer.type === 'image'
+          ? {
+              minX: 0,
+              minY: 0,
+              maxX: activeLayer.imageWidth || scene.width,
+              maxY: activeLayer.imageHeight || scene.height,
+              width: activeLayer.imageWidth || scene.width,
+              height: activeLayer.imageHeight || scene.height,
+              cx: (activeLayer.imageWidth || scene.width) * 0.5,
+              cy: (activeLayer.imageHeight || scene.height) * 0.5,
+            }
+          : getStrokesBounds(allStrokes) ?? {
+              minX: scene.width * 0.3,
+              minY: scene.height * 0.3,
+              maxX: scene.width * 0.7,
+              maxY: scene.height * 0.7,
+              width: scene.width * 0.4,
+              height: scene.height * 0.4,
+              cx: scene.width * 0.5,
+              cy: scene.height * 0.5,
+            };
+
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 1.6 / view.zoom;
+      ctx.strokeRect(b.minX, b.minY, b.width, b.height);
+      const handles8: Point2D[] = [
+        { x: b.minX, y: b.minY },
+        { x: b.cx, y: b.minY },
+        { x: b.maxX, y: b.minY },
+        { x: b.maxX, y: b.cy },
+        { x: b.maxX, y: b.maxY },
+        { x: b.cx, y: b.maxY },
+        { x: b.minX, y: b.maxY },
+        { x: b.minX, y: b.cy },
+      ];
+      const hs = 7 / view.zoom;
+      ctx.fillStyle = '#FFFFFF';
+      for (const h of handles8) {
+        ctx.fillRect(h.x - hs * 0.5, h.y - hs * 0.5, hs, hs);
+        ctx.strokeRect(h.x - hs * 0.5, h.y - hs * 0.5, hs, hs);
+      }
+      // Rotation handle above top center
+      const rotH = { x: b.cx, y: b.minY - 28 / view.zoom };
+      ctx.beginPath();
+      ctx.moveTo(b.cx, b.minY);
+      ctx.lineTo(rotH.x, rotH.y);
+      ctx.stroke();
+      ctx.fillStyle = '#38BDF8';
+      ctx.beginPath();
+      ctx.arc(rotH.x, rotH.y, 5.5 / view.zoom, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Custom Draggable Reference Pivot Crosshair (for joint rotation!)
+      if (overlays.freeTransformPivotVisible !== false) {
+        const px = world.localTransform.pivotX || b.cx;
+        const py = world.localTransform.pivotY || b.cy;
+        ctx.strokeStyle = '#FACC15';
+        ctx.lineWidth = 2.2 / view.zoom;
+        ctx.beginPath();
+        ctx.arc(px, py, 9 / view.zoom, 0, Math.PI * 2);
+        ctx.moveTo(px - 14 / view.zoom, py);
+        ctx.lineTo(px + 14 / view.zoom, py);
+        ctx.moveTo(px, py - 14 / view.zoom);
+        ctx.lineTo(px, py + 14 / view.zoom);
+        ctx.stroke();
+      }
+    }
+
+    // 2. Perspective Warp (4-Corner Homography Quad)
+    if (overlays.activeTool === 'perspectiveWarp' && activeLayer.perspectiveWarp) {
+      const quad = evaluatePerspectiveCorners(activeLayer, frame) ?? activeLayer.perspectiveWarp.restCorners;
+      ctx.strokeStyle = '#E879F9';
+      ctx.lineWidth = 2 / view.zoom;
+      ctx.beginPath();
+      quad.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.closePath();
+      ctx.stroke();
+
+      // Perspective inner 3x3 guide lines
+      ctx.strokeStyle = 'rgba(232, 121, 249, 0.45)';
+      ctx.lineWidth = 1 / view.zoom;
+      ctx.setLineDash([4 / view.zoom, 3 / view.zoom]);
+      for (let t of [0.33, 0.67]) {
+        const top = { x: quad[0].x + (quad[1].x - quad[0].x) * t, y: quad[0].y + (quad[1].y - quad[0].y) * t };
+        const bot = { x: quad[3].x + (quad[2].x - quad[3].x) * t, y: quad[3].y + (quad[2].y - quad[3].y) * t };
+        const lft = { x: quad[0].x + (quad[3].x - quad[0].x) * t, y: quad[0].y + (quad[3].y - quad[0].y) * t };
+        const rgt = { x: quad[1].x + (quad[2].x - quad[1].x) * t, y: quad[1].y + (quad[2].y - quad[1].y) * t };
+        ctx.beginPath();
+        ctx.moveTo(top.x, top.y);
+        ctx.lineTo(bot.x, bot.y);
+        ctx.moveTo(lft.x, lft.y);
+        ctx.lineTo(rgt.x, rgt.y);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      for (const p of quad) {
+        ctx.fillStyle = '#E879F9';
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.8 / view.zoom;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 7 / view.zoom, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    // 3. IK Bone Chain Overlay (FABRIK End-Effector Target)
+    if (overlays.activeTool === 'ikBone' && deformState.posedBones.length > 0) {
+      for (const pb of deformState.posedBones) {
+        ctx.strokeStyle = '#FB923C';
+        ctx.lineWidth = 2.5 / view.zoom;
+        ctx.beginPath();
+        ctx.moveTo(pb.posedStart.x, pb.posedStart.y);
+        ctx.lineTo(pb.posedEnd.x, pb.posedEnd.y);
+        ctx.stroke();
+        ctx.fillStyle = '#FB923C';
+        ctx.beginPath();
+        ctx.arc(pb.posedStart.x, pb.posedStart.y, 5.5 / view.zoom, 0, Math.PI * 2);
+        ctx.fill();
+        // IK target ring at tip
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 2 / view.zoom;
+        ctx.beginPath();
+        ctx.arc(pb.posedEnd.x, pb.posedEnd.y, 8 / view.zoom, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    // 4. Liquify Freeze Mask red tint overlay
+    if (
+      (overlays.activeTool === 'freezeMask' || overlays.activeTool === 'liquify') &&
+      activeLayer.freezeMaskDataUrl
+    ) {
+      const fImg = getCachedImage(activeLayer.freezeMaskDataUrl, overlays.onImageLoaded);
+      if (fImg) {
+        ctx.save();
+        ctx.globalAlpha = 0.42;
+        ctx.drawImage(fImg, 0, 0, scene.width, scene.height);
+        ctx.restore();
+      }
+    }
+
+    // 5. Direct Curve Pull Hover Curve Indicator
+    if (overlays.activeTool === 'curvePull' && overlays.curvePullHover) {
+      const p = overlays.curvePullHover;
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 2 / view.zoom;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 7 / view.zoom, Math.PI * 1.1, Math.PI * 1.9);
+      ctx.stroke();
+      ctx.fillStyle = '#38BDF8';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 3 / view.zoom, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 6. Pen Bezier / Polygonal Lasso Draft Path
+    if (overlays.penPoints && overlays.penPoints.length > 0) {
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 1.6 / view.zoom;
+      ctx.beginPath();
+      overlays.penPoints.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.stroke();
+      for (const p of overlays.penPoints) {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.strokeStyle = '#0284C7';
+        const s = 6 / view.zoom;
+        ctx.fillRect(p.x - s * 0.5, p.y - s * 0.5, s, s);
+        ctx.strokeRect(p.x - s * 0.5, p.y - s * 0.5, s, s);
+      }
+    }
+
+    // 7. Active Selection Polygon / Mask Marching Ants
+    if (overlays.selectionPolygon && overlays.selectionPolygon.length >= 3) {
+      ctx.save();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.6 / view.zoom;
+      ctx.beginPath();
+      overlays.selectionPolygon.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.closePath();
+      ctx.stroke();
+      ctx.strokeStyle = '#06B6D4';
+      ctx.setLineDash([5 / view.zoom, 4 / view.zoom]);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (overlays.selectionMaskUrl) {
+      const sImg = getCachedImage(overlays.selectionMaskUrl, overlays.onImageLoaded);
+      if (sImg) {
+        ctx.save();
+        ctx.globalAlpha = 0.28;
+        ctx.drawImage(sImg, 0, 0, scene.width, scene.height);
+        ctx.restore();
+      }
+    }
+
+    // 8. Clone Stamp Source Crosshair
+    if (overlays.activeTool === 'cloneStamp' && overlays.cloneSource) {
+      const cs = overlays.cloneSource;
+      ctx.strokeStyle = '#22C55E';
+      ctx.lineWidth = 1.8 / view.zoom;
+      ctx.beginPath();
+      ctx.arc(cs.x, cs.y, 8 / view.zoom, 0, Math.PI * 2);
+      ctx.moveTo(cs.x - 12 / view.zoom, cs.y);
+      ctx.lineTo(cs.x + 12 / view.zoom, cs.y);
+      ctx.moveTo(cs.x, cs.y - 12 / view.zoom);
+      ctx.lineTo(cs.x, cs.y + 12 / view.zoom);
+      ctx.stroke();
+    }
+
+    // 9. Gradient Draft Arrow
+    if (overlays.gradientDraft) {
+      const { start, end } = overlays.gradientDraft;
+      ctx.strokeStyle = '#FACC15';
+      ctx.lineWidth = 2 / view.zoom;
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(start.x, start.y, 5 / view.zoom, 0, Math.PI * 2);
+      ctx.arc(end.x, end.y, 5 / view.zoom, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.restore();
   }
 
-  // Brush / Eraser / Liquify cursor reticle
+  // === CROSS-DRAWING MULTI-LAYER BONE RIG OVERLAYS (Shows ALL rigged layers + permanent parent-child joint locks!) ===
+  if (overlays.activeTool === 'bone' || overlays.activeTool === 'ikBone') {
+    const byId = new Map(scene.layers.map((l) => [l.id, l]));
+    for (const layer of scene.layers) {
+      if (!layer.visible || layer.bones.length === 0) continue;
+      const wLayer = evaluateWorldTransform(layer, scene.layers, frame);
+      const dLayer = interpolateDeformerKeyframes(layer, frame, wLayer.boneAngles);
+
+      // Draw non-active layers' bones softly so user can see & click the full character skeleton across drawings
+      if (layer.id !== overlays.activeLayerId) {
+        ctx.save();
+        if (workspaceView === 'camera') {
+          ctx.transform(
+            wLayer.matrix.a,
+            wLayer.matrix.b,
+            wLayer.matrix.c,
+            wLayer.matrix.d,
+            wLayer.matrix.e,
+            wLayer.matrix.f
+          );
+        }
+        for (const pb of dLayer.posedBones) {
+          const dx = pb.posedEnd.x - pb.posedStart.x;
+          const dy = pb.posedEnd.y - pb.posedStart.y;
+          const len = Math.hypot(dx, dy);
+          if (len > 2) {
+            const nx = -dy / len;
+            const ny = dx / len;
+            const halfW = Math.min(8 / view.zoom, len * 0.12);
+            const midX = pb.posedStart.x + dx * 0.22;
+            const midY = pb.posedStart.y + dy * 0.22;
+            ctx.fillStyle = 'rgba(148, 163, 184, 0.25)';
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+            ctx.lineWidth = 1.6 / view.zoom;
+            ctx.beginPath();
+            ctx.moveTo(pb.posedStart.x, pb.posedStart.y);
+            ctx.lineTo(midX + nx * halfW, midY + ny * halfW);
+            ctx.lineTo(pb.posedEnd.x, pb.posedEnd.y);
+            ctx.lineTo(midX - nx * halfW, midY - ny * halfW);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          }
+          ctx.fillStyle = '#38BDF8';
+          ctx.beginPath();
+          ctx.arc(pb.posedStart.x, pb.posedStart.y, 4.5 / view.zoom, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Draw glowing gold parent-child joint-lock connector between this rigged child and its parent bone!
+      if (layer.parentId && layer.rigParentBoneId) {
+        const parentLayer = byId.get(layer.parentId);
+        if (parentLayer && parentLayer.bones.length > 0) {
+          const wParent = evaluateWorldTransform(parentLayer, scene.layers, frame);
+          const dParent = interpolateDeformerKeyframes(parentLayer, frame, wParent.boneAngles);
+          const pBone =
+            dParent.posedBones.find((pb) => pb.bone.id === layer.rigParentBoneId) ??
+            dParent.posedBones[dParent.posedBones.length - 1];
+          const cBone = dLayer.posedBones[0];
+          if (pBone && cBone) {
+            const parentTipStage = applyMatrix(wParent.matrix, pBone.posedEnd);
+            const childRootStage = applyMatrix(wLayer.matrix, cBone.posedStart);
+            ctx.save();
+            ctx.strokeStyle = '#FACC15';
+            ctx.lineWidth = 2 / view.zoom;
+            ctx.setLineDash([4 / view.zoom, 3 / view.zoom]);
+            ctx.beginPath();
+            ctx.moveTo(parentTipStage.x, parentTipStage.y);
+            ctx.lineTo(childRootStage.x, childRootStage.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            // Joint Lock Ring at child root
+            ctx.strokeStyle = '#FACC15';
+            ctx.fillStyle = 'rgba(250, 204, 21, 0.25)';
+            ctx.beginPath();
+            ctx.arc(childRootStage.x, childRootStage.y, 9 / view.zoom, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
+    }
+  }
+
+  // 10. Crop & Artboard Frame Overlay (Stage Space)
+  if (overlays.activeTool === 'cropTool' && overlays.cropBox) {
+    const c = overlays.cropBox;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.fillRect(0, 0, scene.width, Math.max(0, c.y));
+    ctx.fillRect(0, c.y + c.height, scene.width, Math.max(0, scene.height - (c.y + c.height)));
+    ctx.fillRect(0, c.y, Math.max(0, c.x), c.height);
+    ctx.fillRect(c.x + c.width, c.y, Math.max(0, scene.width - (c.x + c.width)), c.height);
+
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2 / view.zoom;
+    ctx.strokeRect(c.x, c.y, c.width, c.height);
+    // Rule of thirds lines inside crop box
+    ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+    ctx.lineWidth = 1 / view.zoom;
+    ctx.beginPath();
+    ctx.moveTo(c.x + c.width / 3, c.y);
+    ctx.lineTo(c.x + c.width / 3, c.y + c.height);
+    ctx.moveTo(c.x + (c.width * 2) / 3, c.y);
+    ctx.lineTo(c.x + (c.width * 2) / 3, c.y + c.height);
+    ctx.moveTo(c.x, c.y + c.height / 3);
+    ctx.lineTo(c.x + c.width, c.y + c.height / 3);
+    ctx.moveTo(c.x, c.y + (c.height * 2) / 3);
+    ctx.lineTo(c.x + c.width, c.y + (c.height * 2) / 3);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Brush / Eraser / Liquify / PS Retouch cursor reticle
   if (
     overlays.cursorPos &&
     (overlays.activeTool === 'brush' ||
       overlays.activeTool === 'pencil' ||
       overlays.activeTool === 'eraser' ||
-      overlays.activeTool === 'liquify')
+      overlays.activeTool === 'liquify' ||
+      overlays.activeTool === 'smudge' ||
+      overlays.activeTool === 'cloneStamp' ||
+      overlays.activeTool === 'spotHeal' ||
+      overlays.activeTool === 'mixerBrush' ||
+      overlays.activeTool === 'freezeMask')
   ) {
     ctx.strokeStyle =
-      overlays.activeTool === 'eraser'
+      overlays.activeTool === 'eraser' || overlays.activeTool === 'freezeMask'
         ? '#EF4444'
         : overlays.activeTool === 'liquify'
           ? '#A855F7'
-          : '#3B82F6';
+          : overlays.activeTool === 'cloneStamp'
+            ? '#22C55E'
+            : overlays.activeTool === 'spotHeal'
+              ? '#F59E0B'
+              : '#3B82F6';
     ctx.lineWidth = 1.4 / view.zoom;
     ctx.beginPath();
     ctx.arc(overlays.cursorPos.x, overlays.cursorPos.y, Math.max(2, overlays.cursorRadius), 0, Math.PI * 2);

@@ -11,7 +11,7 @@ import {
   Redo2,
   Save,
   Settings2,
-  Sparkles,
+  SlidersHorizontal,
   Undo2,
 } from 'lucide-react';
 import { WorkspaceView } from '../engine/types';
@@ -36,12 +36,15 @@ interface TopBarProps {
   onExportWebm: () => void;
   onOpenExportStudio: () => void;
   onOpenSceneSettings: () => void;
+  proStudioOpen?: boolean;
+  onToggleProStudio?: () => void;
 }
 
 const VIEWS: Array<{ id: WorkspaceView; label: string; shortLabel: string }> = [
   { id: 'camera', label: 'Camera', shortLabel: 'Cam' },
   { id: 'drawing', label: 'Drawing', shortLabel: 'Draw' },
   { id: 'stage3d', label: '3D Space', shortLabel: '3D' },
+  { id: 'graph', label: 'Graph', shortLabel: 'Grp' },
   { id: 'node', label: 'Node View', shortLabel: 'Node' },
   { id: 'xsheet', label: 'Xsheet', shortLabel: 'Sheet' },
 ];
@@ -66,6 +69,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   onExportWebm,
   onOpenExportStudio,
   onOpenSceneSettings,
+  proStudioOpen,
+  onToggleProStudio,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -122,7 +127,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 }}
                 className="w-full px-3 py-2 text-left text-[#E4E4E7] hover:bg-[#3B82F6] hover:text-white flex items-center gap-2.5"
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <Layers className="w-3.5 h-3.5" />
                 <span>Load Demo Rig (Fox)</span>
               </button>
               <div className="h-px bg-[#3F3F46] my-1" />
@@ -232,7 +237,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Zone 2: Harmony Workspace View Tabs */}
       <nav
         aria-label="Workspace Views"
-        className="flex items-center bg-[#1B1B1E] p-0.5 rounded-md border border-[#323238] shrink-0"
+        className="flex items-center bg-[#1B1B1E] p-0.5 rounded-md border border-[#323238] min-w-0 overflow-x-auto"
       >
         {VIEWS.map((v) => {
           const active = workspaceView === v.id;
@@ -243,7 +248,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={() => onChangeView(v.id)}
               aria-label={v.label}
               aria-pressed={active}
-              className={`h-7 px-1.5 sm:px-3 rounded text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`h-7 px-1.5 sm:px-2.5 rounded text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                 active
                   ? 'bg-[#3B82F6] text-white'
                   : 'text-[#A1A1AA] hover:text-white hover:bg-[#2E2E32]'
@@ -293,6 +298,24 @@ export const TopBar: React.FC<TopBarProps> = ({
           {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
           <span className="hidden sm:inline">{isPlaying ? 'Stop' : 'Play'}</span>
         </button>
+
+        {onToggleProStudio && (
+          <button
+            type="button"
+            onClick={onToggleProStudio}
+            aria-label="Toggle Layers and Studio Panel"
+            aria-pressed={Boolean(proStudioOpen)}
+            title="Layers, Masks, Symbols, Perspective & Lip-Sync Panel"
+            className={`h-8 px-2.5 rounded flex items-center gap-1.5 text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors border ${
+              proStudioOpen
+                ? 'bg-[#3B82F6] border-[#60A5FA] text-white'
+                : 'bg-[#2E2E32] hover:bg-[#3A3A40] border-[#3F3F46] text-[#E4E4E7]'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#A1A1AA]" />
+            <span className="hidden sm:inline">Studio</span>
+          </button>
+        )}
 
         <button
           type="button"

@@ -8,7 +8,9 @@ import {
   X,
 } from 'lucide-react';
 import { ExportModal } from './components/ExportModal';
+import { GraphEditorView } from './components/GraphEditorView';
 import { NodeView } from './components/NodeView';
+import { ProStudioPanel } from './components/ProStudioPanel';
 import { InspectorTab, RightInspector } from './components/RightInspector';
 import { SceneSettingsModal } from './components/SceneSettingsModal';
 import { Stage3DView } from './components/Stage3DView';
@@ -23,16 +25,37 @@ import {
   createMeshWarpGrid,
 } from './engine/deformers';
 import { createBlankScene, createDemoScene } from './engine/demoScene';
-import { evaluateLayerStateAtFrame, getExposedDrawingId, getStrokesBounds } from './engine/math';
+import { bakeSecondaryMotionKeyframes } from './engine/ikSolver';
+import {
+  cutStrokesByLasso,
+  evaluateLayerStateAtFrame,
+  getExposedDrawingId,
+  getStrokesBounds,
+} from './engine/math';
+import { computeVectorPaintFill } from './engine/paintBucket';
+import { separateRasterLayerByMask } from './engine/proCanvasActions';
+import {
+  applyLayerCompToScene,
+  buildClippingMaskEyeballRigLayers,
+  buildPrestonBlairMouthCells,
+  convertStrokesToSmartObjectLayer,
+  createLayerCompSnapshot,
+  cropSceneAndLayers,
+  mapAudioPeaksToPhonemes,
+  mapTextToPhonemeTimeline,
+} from './engine/proToolsEngine';
+import { getCachedImage, PixelSelectionMask } from './engine/rasterEngine';
 import {
   exportCurrentFramePng,
   exportSceneJson,
-  exportSceneWebm,
+  exportSceneVideo,
   exportSpriteSheetPng,
   loadSceneFromLocalStorage,
   saveSceneToLocalStorage,
 } from './engine/storage';
 import {
+  AdjustmentKind,
+  AdjustmentLayerConfig,
   AnimationScene,
   BlendMode,
   BoneNode,
@@ -44,6 +67,8 @@ import {
   DeformerType,
   DrawingCell,
   EasingCurve,
+  Layer3DVfxConfig,
+  LayerCompPreset,
   LayerEffectConfig,
   LibraryTemplate,
   MasterControllerState,
@@ -59,8 +84,13 @@ import {
   VectorStroke,
   WorkspaceView,
 } from './engine/types';
+import {
+  DEFAULT_3D_VFX,
+  extractSelectedDrawingFor3DSpace,
+  mergeLassoSelectedIntoSingleObject,
+} from './engine/vfxAndObjects';
 
-type MobileSheet = null | 'tools' | 'tool' | 'colour' | 'timeline' | 'layer';
+type MobileSheet = null | 'tools' | 'tool' | 'colour' | 'timeline' | 'layer' | 'proStudio';
 
 const MAX_HISTORY = 40;
 
@@ -100,6 +130,17 @@ export default function App() {
 
   const [selectedStrokeIds, setSelectedStrokeIds] = useState<string[]>([]);
   const [selectedBoneId, setSelectedBoneId] = useState<string | null>(null);
+  // === Strictly Additive Pro Studio States ===
+  const [proStudioOpen, setProStudioOpen] = useState(false);
+  const [activeSelectionMask, setActiveSelectionMask] = useState<PixelSelectionMask | null>(null);
+  const [activeSelectionMaskUrl, setActiveSelectionMaskUrl] = useState<string | null>(null);
+  const [activeSelectionPolygon, setActiveSelectionPolygon] = useState<Point2D[]>([]);
+  const [cropBox, setCropBox] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
   const [toolConfig, setToolConfig] = useState<ToolConfig>(() => {
     const preset = STUDIO_BRUSH_PRESETS[1]; // G-Pen Taper default
@@ -135,6 +176,7 @@ export default function App() {
       boneMode: 'pose',
       boneKind: 'shapeAware',
       puppetMode: 'addPin',
+      autoSelectOnDraw: true,
     };
   });
 
@@ -167,6 +209,7 @@ export default function App() {
 
   const toastTimerRef = useRef<number | null>(null);
   const audioElementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const lastRiggedRef = useRef<{ layerId: string; boneId: string } | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setStatusToast(msg);
@@ -461,25 +504,46 @@ export default function App() {
 
   const handleInitLayerDeformer = useCallback(
     (layerId: string, kind: 'curve' | 'envelope' | 'mesh', gridSize = 3) => {
+      const targetIds = selectedStrokeIds.length > 0 ? [...selectedStrokeIds] : null;
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((layer) => {
-          if (layer.id !== layerId || layer.type !== 'drawing') return layer;
+          if (layer.id !== layerId || (layer.type !== 'drawing' && layer.type !== 'image')) return layer;
           const cellId = getExposedDrawingId(layer, currentFrame);
           const cell = cellId ? layer.drawings[cellId] : undefined;
           const allStrokes = cell
             ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay]
             : [];
-          const bounds = getStrokesBounds(allStrokes) ?? {
-            minX: prev.width * 0.35,
-            minY: prev.height * 0.25,
-            maxX: prev.width * 0.65,
-            maxY: prev.height * 0.75,
-            width: prev.width * 0.3,
-            height: prev.height * 0.5,
-            cx: prev.width * 0.5,
-            cy: prev.height * 0.5,
-          };
+          const scopedStrokes =
+            targetIds && targetIds.length > 0
+              ? allStrokes.filter((s) => targetIds.includes(s.id))
+              : allStrokes;
+          const boundsSource = scopedStrokes.length > 0 ? scopedStrokes : allStrokes;
+          const bounds =
+            layer.type === 'image'
+              ? {
+                  minX: 0,
+                  minY: 0,
+                  maxX: layer.imageWidth || prev.width,
+                  maxY: layer.imageHeight || prev.height,
+                  width: layer.imageWidth || prev.width,
+                  height: layer.imageHeight || prev.height,
+                  cx: (layer.imageWidth || prev.width) * 0.5,
+                  cy: (layer.imageHeight || prev.height) * 0.5,
+                }
+              : getStrokesBounds(boundsSource) ?? {
+                  minX: prev.width * 0.35,
+                  minY: prev.height * 0.25,
+                  maxX: prev.width * 0.65,
+                  maxY: prev.height * 0.75,
+                  width: prev.width * 0.3,
+                  height: prev.height * 0.5,
+                  cx: prev.width * 0.5,
+                  cy: prev.height * 0.5,
+                };
+
+          const deformerTargetStrokeIds =
+            layer.type === 'drawing' && scopedStrokes.length > 0 && targetIds ? targetIds : null;
 
           if (kind === 'curve') {
             const p0 = { x: bounds.cx, y: bounds.maxY };
@@ -489,6 +553,7 @@ export default function App() {
             return {
               ...layer,
               deformerMode: 'curve',
+              deformerTargetStrokeIds,
               curveDeformer: {
                 id: `curve_${Date.now().toString(36)}`,
                 restP0: p0,
@@ -504,6 +569,7 @@ export default function App() {
             return {
               ...layer,
               deformerMode: 'envelope',
+              deformerTargetStrokeIds,
               envelopeDeformer: createEnvelopeFromBounds(bounds),
               keyframes: layer.keyframes.map((k) => ({ ...k, envelopePoints: undefined })),
             };
@@ -511,14 +577,323 @@ export default function App() {
           return {
             ...layer,
             deformerMode: 'meshWarp',
+            deformerTargetStrokeIds,
             meshWarp: createMeshWarpGrid(bounds, gridSize, gridSize),
             keyframes: layer.keyframes.map((k) => ({ ...k, meshVertices: undefined })),
           };
         }),
       }));
     },
-    [commitSceneChange, currentFrame]
+    [commitSceneChange, currentFrame, selectedStrokeIds]
   );
+
+  // === CROSS-DRAWING PERMANENT BONE RIGGING (Parent -> Child That Cannot Detach) ===
+  const handlePlaceRigBone = useCallback(
+    (layerId: string, bone: BoneNode, selStrokeIds: string[]) => {
+      const targetLayer = scene.layers.find((l) => l.id === layerId);
+      if (!targetLayer) return;
+
+      // Helper to verify adding parentId won't create a cycle
+      const isAncestor = (candidateAncestorId: string, childId: string): boolean => {
+        let cur: string | null = candidateAncestorId;
+        const seen = new Set<string>();
+        while (cur && !seen.has(cur)) {
+          if (cur === childId) return true;
+          seen.add(cur);
+          cur = scene.layers.find((l) => l.id === cur)?.parentId ?? null;
+        }
+        return false;
+      };
+
+      // Case A: Active drawing already has bones AND user selected newly drawn strokes alongside other strokes ->
+      // automatically separate the newly drawn part into a permanently-rigged child Drawing layer!
+      if (targetLayer.type === 'drawing' && targetLayer.bones.length > 0 && selStrokeIds.length > 0) {
+        const cellId = getExposedDrawingId(targetLayer, currentFrame);
+        const cell = cellId ? targetLayer.drawings[cellId] : undefined;
+        if (cell) {
+          const allStrokes = [
+            ...cell.art.underlay,
+            ...cell.art.colour,
+            ...cell.art.line,
+            ...cell.art.overlay,
+          ];
+          const selSet = new Set(selStrokeIds);
+          const selectedCount = allStrokes.filter((s) => selSet.has(s.id)).length;
+          if (selectedCount > 0 && selectedCount < allStrokes.length) {
+            const childId = `layer_rig_${Date.now().toString(36)}`;
+            const partNum = scene.layers.filter((l) => l.type === 'drawing').length + 1;
+            const parentBoneId =
+              lastRiggedRef.current?.layerId === layerId
+                ? lastRiggedRef.current.boneId
+                : targetLayer.bones[targetLayer.bones.length - 1].id;
+            const childArt = {
+              overlay: cell.art.overlay.filter((s) => selSet.has(s.id)),
+              line: cell.art.line.filter((s) => selSet.has(s.id)),
+              colour: cell.art.colour.filter((s) => selSet.has(s.id)),
+              underlay: cell.art.underlay.filter((s) => selSet.has(s.id)),
+            };
+            const childExposures: Record<number, string> = {};
+            for (let f = 1; f <= scene.totalFrames; f++) childExposures[f] = '1';
+
+            const childLayer: StudioLayer = {
+              id: childId,
+              name: `Drawing_Part_${partNum}`,
+              type: 'drawing',
+              parentId: targetLayer.id,
+              rigParentBoneId: parentBoneId,
+              rigLocked: true,
+              rigJointLocal: { x: bone.x, y: bone.y },
+              visible: true,
+              locked: false,
+              solo: false,
+              colorTag: '#F59E0B',
+              blendMode: 'source-over',
+              exposures: childExposures,
+              drawings: {
+                '1': { id: '1', name: `Drawing_Part_${partNum}`, art: childArt },
+              },
+              keyframes: [
+                {
+                  frame: 1,
+                  transform: { ...DEFAULT_TRANSFORM, pivotX: bone.x, pivotY: bone.y },
+                  easing: { ...DEFAULT_EASING },
+                },
+              ],
+              bones: [{ ...bone, parentId: null }],
+              nodePos: { x: targetLayer.nodePos.x + 170, y: targetLayer.nodePos.y + 40 },
+            };
+
+            commitSceneChange((prev) => ({
+              ...prev,
+              layers: [
+                childLayer,
+                ...prev.layers.map((l) => {
+                  if (l.id !== layerId || !cellId || !l.drawings[cellId]) return l;
+                  const c = l.drawings[cellId];
+                  return {
+                    ...l,
+                    drawings: {
+                      ...l.drawings,
+                      [cellId]: {
+                        ...c,
+                        art: {
+                          overlay: c.art.overlay.filter((s) => !selSet.has(s.id)),
+                          line: c.art.line.filter((s) => !selSet.has(s.id)),
+                          colour: c.art.colour.filter((s) => !selSet.has(s.id)),
+                          underlay: c.art.underlay.filter((s) => !selSet.has(s.id)),
+                        },
+                      },
+                    },
+                  };
+                }),
+              ],
+              connections: [
+                ...prev.connections,
+                {
+                  id: `conn_rig_${Date.now().toString(36)}`,
+                  fromNodeId: targetLayer.id,
+                  toNodeId: childId,
+                  portIndex: 0,
+                },
+              ],
+            }));
+            lastRiggedRef.current = { layerId: childId, boneId: bone.id };
+            setActiveLayerId(childId);
+            setSelectedStrokeIds([]);
+            showToast(`Rigged ${childLayer.name} permanently to ${targetLayer.name} (Child-Parent Locked)`);
+            return;
+          }
+        }
+      }
+
+      // Case B: User placed a bone on Drawing B after previously placing a bone on Drawing A ->
+      // instantly rig Drawing B as a permanently-attached child of Drawing A's bone!
+      const prevRig = lastRiggedRef.current;
+      const prevRigLayer =
+        prevRig && prevRig.layerId !== layerId
+          ? scene.layers.find((l) => l.id === prevRig.layerId && l.bones.length > 0)
+          : undefined;
+
+      if (prevRig && prevRigLayer && !isAncestor(prevRigLayer.id, layerId)) {
+        const parentBoneId = prevRigLayer.bones.some((b) => b.id === prevRig.boneId)
+          ? prevRig.boneId
+          : prevRigLayer.bones[prevRigLayer.bones.length - 1].id;
+
+        commitSceneChange((prev) => ({
+          ...prev,
+          layers: prev.layers.map((l) => {
+            if (l.id !== layerId) return l;
+            const nextKfs =
+              l.keyframes.length > 0
+                ? l.keyframes.map((k, idx) =>
+                    idx === 0
+                      ? { ...k, transform: { ...k.transform, pivotX: bone.x, pivotY: bone.y } }
+                      : k
+                  )
+                : [
+                    {
+                      frame: 1,
+                      transform: { ...DEFAULT_TRANSFORM, pivotX: bone.x, pivotY: bone.y },
+                      easing: { ...DEFAULT_EASING },
+                    },
+                  ];
+            return {
+              ...l,
+              parentId: prevRigLayer.id,
+              rigParentBoneId: parentBoneId,
+              rigLocked: true,
+              rigJointLocal: { x: bone.x, y: bone.y },
+              bones: [...l.bones, { ...bone, parentId: l.bones.length === 0 ? null : bone.parentId }],
+              keyframes: nextKfs,
+            };
+          }),
+          connections: prev.connections.some(
+            (c) => c.fromNodeId === prevRigLayer.id && c.toNodeId === layerId
+          )
+            ? prev.connections
+            : [
+                ...prev.connections,
+                {
+                  id: `conn_rig_${Date.now().toString(36)}`,
+                  fromNodeId: prevRigLayer.id,
+                  toNodeId: layerId,
+                  portIndex: 0,
+                },
+              ],
+        }));
+        lastRiggedRef.current = { layerId, boneId: bone.id };
+        showToast(
+          `Rigged "${targetLayer.name}" as permanent child of "${prevRigLayer.name}" — cannot detach!`
+        );
+        return;
+      }
+
+      // Case C: First bone on a drawing (or extending bone chain on the same drawing)
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === layerId ? { ...l, bones: [...l.bones, bone] } : l
+        ),
+      }));
+      lastRiggedRef.current = { layerId, boneId: bone.id };
+      showToast(
+        `Placed ${bone.name} on "${targetLayer.name}" — select another drawing & tap to rig permanently!`
+      );
+    },
+    [commitSceneChange, currentFrame, scene.layers, scene.totalFrames, showToast]
+  );
+
+  // === ONE-TAP COLOR FILL TO CLOSED/GAPPED SHAPE ===
+  const handleOneTapFillSelected = useCallback(() => {
+    if (!activeLayer || activeLayer.type !== 'drawing') {
+      showToast('Select a Drawing layer to fill');
+      return;
+    }
+    const cellId = getExposedDrawingId(activeLayer, currentFrame);
+    const cell = cellId ? activeLayer.drawings[cellId] : undefined;
+    if (!cell) {
+      showToast('Draw a shape first to 1-Tap Fill');
+      return;
+    }
+    const allStrokes = [
+      ...cell.art.underlay,
+      ...cell.art.colour,
+      ...cell.art.line,
+      ...cell.art.overlay,
+    ];
+    const targetStrokes =
+      selectedStrokeIds.length > 0
+        ? allStrokes.filter((s) => selectedStrokeIds.includes(s.id))
+        : allStrokes;
+    const bounds = getStrokesBounds(targetStrokes.length > 0 ? targetStrokes : allStrokes);
+    if (!bounds) {
+      showToast('Draw a shape first to 1-Tap Fill');
+      return;
+    }
+
+    const paletteMap = new Map<string, ColourPot>(scene.palette.map((p) => [p.id, p]));
+    const closeLevel = toolConfig.closeGapLevel === 'none' ? 'medium' : toolConfig.closeGapLevel;
+    // Try center first, then a few interior offsets in case a stroke crosses exact center
+    const candidates: Point2D[] = [
+      { x: bounds.cx, y: bounds.cy },
+      { x: bounds.cx + bounds.width * 0.14, y: bounds.cy },
+      { x: bounds.cx - bounds.width * 0.14, y: bounds.cy },
+      { x: bounds.cx, y: bounds.cy + bounds.height * 0.14 },
+      { x: bounds.cx, y: bounds.cy - bounds.height * 0.14 },
+    ];
+
+    let fillStroke: VectorStroke | null = null;
+    for (const pt of candidates) {
+      fillStroke = computeVectorPaintFill({
+        sceneWidth: scene.width,
+        sceneHeight: scene.height,
+        clickPoint: pt,
+        drawing: cell,
+        paletteMap,
+        fillColorId: toolConfig.activeColorId,
+        closeGapLevel: closeLevel,
+        includeLineArt: true,
+        activeSubLayer: 'colour',
+      });
+      if (fillStroke) break;
+    }
+
+    if (fillStroke) {
+      handleCommitDrawingMutation(activeLayer.id, currentFrame, (c) => ({
+        ...c,
+        art: { ...c.art, colour: [...c.art.colour, fillStroke!] },
+      }));
+      showToast('1-Tap Filled closed/gapped region on Colour Art');
+    } else {
+      showToast('Shape is wide open — draw a closer loop or raise Close Gap');
+    }
+  }, [
+    activeLayer,
+    currentFrame,
+    handleCommitDrawingMutation,
+    scene.height,
+    scene.palette,
+    scene.width,
+    selectedStrokeIds,
+    showToast,
+    toolConfig.activeColorId,
+    toolConfig.closeGapLevel,
+  ]);
+
+  const handleRenameLayer = useCallback(
+    (layerId: string, name: string) => {
+      const clean = name.trim();
+      if (!clean) return;
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => (l.id === layerId ? { ...l, name: clean } : l)),
+      }), false);
+    },
+    [commitSceneChange]
+  );
+
+  const handleResetLayerTransform = useCallback(() => {
+    if (!activeLayer) return;
+    handleUpdateLayerKeyframe(activeLayer.id, currentFrame, (prevT) => ({
+      transform: {
+        x: 0,
+        y: 0,
+        z: 0,
+        rotation: 0,
+        rotateX: 0,
+        rotateY: 0,
+        scaleX: 1,
+        scaleY: 1,
+        skewX: 0,
+        skewY: 0,
+        perspectiveX: 0,
+        perspectiveY: 0,
+        pivotX: prevT.pivotX,
+        pivotY: prevT.pivotY,
+      },
+    }));
+    showToast(`Reset transform on "${activeLayer.name}"`);
+  }, [activeLayer, currentFrame, handleUpdateLayerKeyframe, showToast]);
 
   const handleAddPuppetPin = useCallback(
     (layerId: string, pin: PuppetPin) => {
@@ -893,11 +1268,945 @@ export default function App() {
     showToast('Duplicated selected artwork');
   }, [activeLayer, currentFrame, handleCommitDrawingMutation, selectedStrokeIds, showToast, toolConfig.activeSubLayer]);
 
+  // ==================== STRICTLY ADDITIVE PRO STUDIO HANDLERS ====================
+  const handleClearSelection = useCallback(() => {
+    setActiveSelectionMask(null);
+    setActiveSelectionMaskUrl(null);
+    setActiveSelectionPolygon([]);
+    showToast('Cleared active selection');
+  }, [showToast]);
+
+  const handleUpdateLayerImage = useCallback(
+    (layerId: string, imageDataUrl: string) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => (l.id === layerId ? { ...l, imageDataUrl } : l)),
+      }));
+    },
+    [commitSceneChange]
+  );
+
+  const handleUpdateLayerFreezeMask = useCallback(
+    (layerId: string, freezeUrl: string | null) => {
+      setScene((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => (l.id === layerId ? { ...l, freezeMaskDataUrl: freezeUrl } : l)),
+      }));
+    },
+    []
+  );
+
+  const handleImportPngLayer = useCallback(
+    (file: File) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || '');
+        if (!dataUrl) return;
+        const img = new Image();
+        img.onload = () => {
+          // Fit imported PNG onto scene dimensions cleanly
+          const scale = Math.min(1, scene.width / Math.max(1, img.naturalWidth), scene.height / Math.max(1, img.naturalHeight));
+          const drawW = Math.round(img.naturalWidth * scale);
+          const drawH = Math.round(img.naturalHeight * scale);
+          const off = document.createElement('canvas');
+          off.width = scene.width;
+          off.height = scene.height;
+          const ctx = off.getContext('2d');
+          let normalizedUrl = dataUrl;
+          if (ctx) {
+            const ox = Math.round((scene.width - drawW) * 0.5);
+            const oy = Math.round((scene.height - drawH) * 0.5);
+            ctx.drawImage(img, ox, oy, drawW, drawH);
+            normalizedUrl = off.toDataURL('image/png');
+          }
+          const newId = `layer_img_${Date.now().toString(36)}`;
+          const newLayer: StudioLayer = {
+            id: newId,
+            name: file.name.replace(/\.[^.]+$/, '') || 'PNG_Image',
+            type: 'image',
+            parentId: null,
+            visible: true,
+            locked: false,
+            solo: false,
+            colorTag: '#0284C7',
+            blendMode: 'source-over',
+            exposures: {},
+            drawings: {},
+            keyframes: [
+              {
+                frame: 1,
+                transform: { ...DEFAULT_TRANSFORM, pivotX: scene.width * 0.5, pivotY: scene.height * 0.5 },
+                easing: { ...DEFAULT_EASING },
+              },
+            ],
+            bones: [],
+            imageDataUrl: normalizedUrl,
+            imageWidth: scene.width,
+            imageHeight: scene.height,
+            nodePos: { x: 220, y: 120 },
+          };
+          commitSceneChange((prev) => ({
+            ...prev,
+            layers: [newLayer, ...prev.layers],
+            connections: [
+              ...prev.connections,
+              { id: `conn_${Date.now().toString(36)}`, fromNodeId: newId, toNodeId: 'sys-composite', portIndex: prev.connections.length },
+            ],
+          }));
+          setActiveLayerId(newId);
+          showToast(`Imported PNG layer "${newLayer.name}"`);
+        };
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    },
+    [commitSceneChange, scene.height, scene.width, showToast]
+  );
+
+  const handleAddAdjustmentLayer = useCallback(
+    (kind: AdjustmentKind, fromSelection: boolean) => {
+      const newId = `layer_adj_${Date.now().toString(36)}`;
+      const activePot = scene.palette.find((p) => p.id === toolConfig.activeColorId);
+      const adjLayer: StudioLayer = {
+        id: newId,
+        name: kind === 'hueSat' ? 'Hue/Sat Adjustment' : kind === 'solidColor' ? 'Solid Recolor' : 'Brightness/Contrast',
+        type: 'adjustment',
+        parentId: null,
+        visible: true,
+        locked: false,
+        solo: false,
+        colorTag: '#F59E0B',
+        blendMode: 'source-over',
+        exposures: {},
+        drawings: {},
+        keyframes: [{ frame: 1, transform: { ...DEFAULT_TRANSFORM }, easing: { ...DEFAULT_EASING } }],
+        bones: [],
+        maskDataUrl: fromSelection && activeSelectionMaskUrl ? activeSelectionMaskUrl : null,
+        adjustment: {
+          kind,
+          hue: kind === 'hueSat' ? 25 : 0,
+          saturation: kind === 'hueSat' ? 15 : 0,
+          lightness: 0,
+          brightness: 0,
+          contrast: 0,
+          solidColor: activePot?.color ?? '#38BDF8',
+          opacity: kind === 'solidColor' ? 0.85 : 1,
+        },
+        nodePos: { x: 260, y: 90 },
+      };
+      commitSceneChange((prev) => ({ ...prev, layers: [adjLayer, ...prev.layers] }));
+      setActiveLayerId(newId);
+      showToast(
+        fromSelection && activeSelectionMaskUrl
+          ? `Added Masked ${adjLayer.name} (Non-Destructive)`
+          : `Added ${adjLayer.name} (Non-Destructive)`
+      );
+    },
+    [activeSelectionMaskUrl, commitSceneChange, scene.palette, showToast, toolConfig.activeColorId]
+  );
+
+  const handleUpdateAdjustmentConfig = useCallback(
+    (layerId: string, patch: Partial<AdjustmentLayerConfig>) => {
+      setScene((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === layerId && l.adjustment ? { ...l, adjustment: { ...l.adjustment, ...patch } } : l
+        ),
+      }));
+    },
+    []
+  );
+
+  const handleDuplicateLayer = useCallback(
+    (layerId: string) => {
+      const src = scene.layers.find((l) => l.id === layerId);
+      if (!src) return;
+      const copy: StudioLayer = {
+        ...JSON.parse(JSON.stringify(src)),
+        id: `${src.id}_copy_${Date.now().toString(36)}`,
+        name: `${src.name} Copy`,
+      };
+      commitSceneChange((prev) => {
+        const idx = prev.layers.findIndex((l) => l.id === layerId);
+        const next = [...prev.layers];
+        next.splice(Math.max(0, idx), 0, copy);
+        return { ...prev, layers: next };
+      });
+      setActiveLayerId(copy.id);
+      showToast(`Duplicated layer "${src.name}"`);
+    },
+    [commitSceneChange, scene.layers, showToast]
+  );
+
+  const handleMoveLayerOrder = useCallback(
+    (layerId: string, direction: 'up' | 'down') => {
+      commitSceneChange((prev) => {
+        const idx = prev.layers.findIndex((l) => l.id === layerId);
+        if (idx < 0) return prev;
+        const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+        if (targetIdx < 0 || targetIdx >= prev.layers.length) return prev;
+        const next = [...prev.layers];
+        const [item] = next.splice(idx, 1);
+        next.splice(targetIdx, 0, item);
+        return { ...prev, layers: next };
+      });
+    },
+    [commitSceneChange]
+  );
+
+  const handleToggleClippingMask = useCallback(
+    (layerId: string) => {
+      commitSceneChange((prev) => {
+        const idx = prev.layers.findIndex((l) => l.id === layerId);
+        if (idx < 0) return prev;
+        const cur = prev.layers[idx];
+        if (cur.clippedToLayerId) {
+          return {
+            ...prev,
+            layers: prev.layers.map((l) => (l.id === layerId ? { ...l, clippedToLayerId: null } : l)),
+          };
+        }
+        const baseBelow = prev.layers
+          .slice(idx + 1)
+          .find((l) => l.type === 'drawing' || l.type === 'image');
+        if (!baseBelow) return prev;
+        return {
+          ...prev,
+          layers: prev.layers.map((l) =>
+            l.id === layerId ? { ...l, clippedToLayerId: baseBelow.id } : l
+          ),
+        };
+      });
+      showToast('Toggled Clipping Mask (Ctrl+Alt+G)');
+    },
+    [commitSceneChange, showToast]
+  );
+
+  const handleToggleSmartObject = useCallback(
+    (layerId: string) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === layerId ? { ...l, isSmartObject: !l.isSmartObject } : l
+        ),
+      }));
+      showToast('Toggled Smart Object wrapper');
+    },
+    [commitSceneChange, showToast]
+  );
+
+  const handleAddEyeballClippingRig = useCallback(() => {
+    const rigLayers = buildClippingMaskEyeballRigLayers(scene, scene.width * 0.5, scene.height * 0.5);
+    commitSceneChange((prev) => ({
+      ...prev,
+      layers: [...rigLayers, ...prev.layers],
+    }));
+    // Select middle clipped Iris layer so user can drag it immediately with Free Transform!
+    setActiveLayerId(rigLayers[1].id);
+    setToolConfig((c) => ({ ...c, activeTool: 'freeTransform' }));
+    showToast('Added 3-layer Clipping-Mask Eyeball Rig — drag Iris cleanly inside Sclera!');
+  }, [commitSceneChange, scene, showToast]);
+
+  const handleConvertSelectionToObject = useCallback(() => {
+    if (!activeLayer) return;
+    if (activeLayer.type === 'image') {
+      if (activeSelectionMask) {
+        const split = separateRasterLayerByMask(activeLayer, activeSelectionMask, scene, currentFrame, false);
+        if (split) {
+          const objId = `obj_png_${Date.now().toString(36)}`;
+          const b = activeSelectionMask.bounds;
+          const objLayer: StudioLayer = {
+            id: objId,
+            name: `${activeLayer.name}_Object`,
+            type: 'image',
+            parentId: null,
+            visible: true,
+            locked: false,
+            solo: false,
+            isSmartObject: true,
+            colorTag: '#A855F7',
+            blendMode: 'source-over',
+            exposures: {},
+            drawings: {},
+            keyframes: [
+              {
+                frame: 1,
+                transform: {
+                  ...DEFAULT_TRANSFORM,
+                  pivotX: b ? (b.minX + b.maxX) * 0.5 : scene.width * 0.5,
+                  pivotY: b ? (b.minY + b.maxY) * 0.5 : scene.height * 0.5,
+                },
+                easing: { ...DEFAULT_EASING },
+              },
+            ],
+            bones: [],
+            imageDataUrl: split.cutoutUrl,
+            imageWidth: scene.width,
+            imageHeight: scene.height,
+            nodePos: { x: 240, y: 110 },
+          };
+          commitSceneChange((prev) => ({
+            ...prev,
+            layers: [objLayer, ...prev.layers.map((l) => (l.id === activeLayer.id ? { ...l, imageDataUrl: split.remainingUrl } : l))],
+          }));
+          setActiveLayerId(objId);
+          setActiveSelectionMask(null);
+          setActiveSelectionMaskUrl(null);
+          setActiveSelectionPolygon([]);
+          setToolConfig((c) => ({ ...c, activeTool: 'freeTransform' }));
+          showToast(`Converted PNG selection to Smart Object "${objLayer.name}"`);
+          return;
+        }
+      }
+      handleToggleSmartObject(activeLayer.id);
+      return;
+    }
+
+    if (activeLayer.type !== 'drawing') {
+      showToast('Select a Drawing or PNG layer to Convert to Object');
+      return;
+    }
+
+    const cellId = getExposedDrawingId(activeLayer, currentFrame);
+    const cell = cellId ? activeLayer.drawings[cellId] : undefined;
+    if (!cell) return;
+    const sub = toolConfig.activeSubLayer;
+    const subStrokes = cell.art[sub];
+
+    let targetStrokes: VectorStroke[] = [];
+    let remainingStrokes: VectorStroke[] = subStrokes;
+
+    if (selectedStrokeIds.length > 0) {
+      targetStrokes = subStrokes.filter((s) => selectedStrokeIds.includes(s.id));
+      remainingStrokes = subStrokes.filter((s) => !selectedStrokeIds.includes(s.id));
+    } else if (activeSelectionPolygon.length >= 3) {
+      const cut = cutStrokesByLasso(subStrokes, activeSelectionPolygon);
+      targetStrokes = cut.inside;
+      remainingStrokes = cut.outside;
+    } else {
+      // Convert entire current drawing sub-layer artwork into an independent Smart Object!
+      targetStrokes = [...cell.art.colour, ...cell.art.line, ...cell.art.overlay];
+      remainingStrokes = [];
+    }
+
+    if (targetStrokes.length === 0) {
+      showToast('Draw or select strokes first to Convert to Object');
+      return;
+    }
+
+    const objCount = scene.layers.filter((l) => l.isSmartObject).length + 1;
+    const objLayer = convertStrokesToSmartObjectLayer(
+      targetStrokes,
+      scene,
+      `Object_${objCount}`,
+      sub
+    );
+
+    commitSceneChange((prev) => ({
+      ...prev,
+      layers: [
+        objLayer,
+        ...prev.layers.map((l) => {
+          if (l.id !== activeLayer.id || !cellId || !l.drawings[cellId]) return l;
+          const prevCell = l.drawings[cellId];
+          const nextArt =
+            selectedStrokeIds.length > 0 || activeSelectionPolygon.length >= 3
+              ? { ...prevCell.art, [sub]: remainingStrokes }
+              : { overlay: [], line: [], colour: [], underlay: prevCell.art.underlay };
+          return {
+            ...l,
+            drawings: { ...l.drawings, [cellId]: { ...prevCell, art: nextArt } },
+          };
+        }),
+      ],
+    }));
+    setActiveLayerId(objLayer.id);
+    setSelectedStrokeIds([]);
+    setActiveSelectionMask(null);
+    setActiveSelectionMaskUrl(null);
+    setActiveSelectionPolygon([]);
+    setToolConfig((c) => ({ ...c, activeTool: 'freeTransform' }));
+    showToast(`Converted drawing to reusable Object "${objLayer.name}" (F8)`);
+  }, [
+    activeLayer,
+    activeSelectionMask,
+    activeSelectionPolygon,
+    commitSceneChange,
+    currentFrame,
+    handleToggleSmartObject,
+    scene,
+    selectedStrokeIds,
+    showToast,
+    toolConfig.activeSubLayer,
+  ]);
+
+  const handleAddSelectedTo3DSpace = useCallback(() => {
+    const res = extractSelectedDrawingFor3DSpace(
+      scene,
+      activeLayerId,
+      currentFrame,
+      selectedStrokeIds
+    );
+    if (!res) {
+      showToast('Draw or select a drawing first to add it to 3D Space');
+      return;
+    }
+    commitSceneChange(() => res.scene);
+    setActiveLayerId(res.targetLayerId);
+    setSelectedStrokeIds([]);
+    setWorkspaceView('stage3d');
+    showToast(
+      res.extracted
+        ? 'Added ONLY your selected drawing to 3D Space'
+        : 'Added selected drawing to 3D Space'
+    );
+  }, [activeLayerId, commitSceneChange, currentFrame, scene, selectedStrokeIds, showToast]);
+
+  const handleConvertLassoToSingleObject = useCallback(() => {
+    const res = mergeLassoSelectedIntoSingleObject(
+      scene,
+      activeLayerId,
+      currentFrame,
+      activeSelectionPolygon,
+      selectedStrokeIds
+    );
+    if (!res) {
+      showToast('Select multiple drawings with Lasso first to convert into 1 Single Object');
+      return;
+    }
+    commitSceneChange(() => res.scene);
+    setActiveLayerId(res.unifiedLayer.id);
+    setSelectedStrokeIds(res.mergedStrokeIds);
+    setActiveSelectionMask(null);
+    setActiveSelectionMaskUrl(null);
+    setActiveSelectionPolygon([]);
+    setToolConfig((c) => ({ ...c, activeTool: 'select' }));
+    showToast(
+      `Merged ${res.mergedCount} strokes into 1 Single Object "${res.unifiedLayer.name}"`
+    );
+  }, [
+    activeLayerId,
+    activeSelectionPolygon,
+    commitSceneChange,
+    currentFrame,
+    scene,
+    selectedStrokeIds,
+    showToast,
+  ]);
+
+  const handleUpdateLayer3DVfx = useCallback(
+    (layerId: string, patch: Partial<Layer3DVfxConfig>) => {
+      setScene((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === layerId
+            ? {
+                ...l,
+                vfx3D: { ...DEFAULT_3D_VFX, ...(l.vfx3D || {}), ...patch },
+              }
+            : l
+        ),
+      }));
+    },
+    []
+  );
+
+  const handleRemoveFrom3DSpace = useCallback(
+    (layerId: string) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => (l.id === layerId ? { ...l, in3DSpace: false } : l)),
+      }));
+      showToast('Removed drawing from 3D Space view');
+    },
+    [commitSceneChange, showToast]
+  );
+
+  const handleSeparateSelectionToLayer = useCallback(
+    (fillHole: boolean) => {
+      if (!activeLayer) return;
+      if (activeLayer.type === 'image') {
+        if (!activeSelectionMask) {
+          showToast('Use Lasso, Object Select, or Magic Wand first before Separate (Ctrl+J)');
+          return;
+        }
+        const split = separateRasterLayerByMask(activeLayer, activeSelectionMask, scene, currentFrame, fillHole);
+        if (!split) return;
+        const b = activeSelectionMask.bounds;
+        const partId = `part_${Date.now().toString(36)}`;
+        const partLayer: StudioLayer = {
+          id: partId,
+          name: `${activeLayer.name}_Part`,
+          type: 'image',
+          parentId: null,
+          visible: true,
+          locked: false,
+          solo: false,
+          colorTag: '#38BDF8',
+          blendMode: 'source-over',
+          exposures: {},
+          drawings: {},
+          keyframes: [
+            {
+              frame: 1,
+              transform: {
+                ...DEFAULT_TRANSFORM,
+                pivotX: b ? (b.minX + b.maxX) * 0.5 : scene.width * 0.5,
+                pivotY: b ? (b.minY + b.maxY) * 0.5 : scene.height * 0.5,
+              },
+              easing: { ...DEFAULT_EASING },
+            },
+          ],
+          bones: [],
+          imageDataUrl: split.cutoutUrl,
+          imageWidth: scene.width,
+          imageHeight: scene.height,
+          nodePos: { x: 240, y: 120 },
+        };
+        commitSceneChange((prev) => ({
+          ...prev,
+          layers: [
+            partLayer,
+            ...prev.layers.map((l) => (l.id === activeLayer.id ? { ...l, imageDataUrl: split.remainingUrl } : l)),
+          ],
+        }));
+        setActiveLayerId(partId);
+        setActiveSelectionMask(null);
+        setActiveSelectionMaskUrl(null);
+        setActiveSelectionPolygon([]);
+        setToolConfig((c) => ({ ...c, activeTool: 'freeTransform' }));
+        showToast(fillHole ? 'Separated part + Content-Aware Filled hole behind!' : 'Separated part onto its own layer (Ctrl+J)');
+        return;
+      }
+
+      if (activeLayer.type === 'drawing') {
+        handleConvertSelectionToObject();
+      }
+    },
+    [activeLayer, activeSelectionMask, commitSceneChange, currentFrame, handleConvertSelectionToObject, scene, showToast]
+  );
+
+  const handleApplySelectionAsLayerMask = useCallback(() => {
+    if (!activeLayer || !activeSelectionMaskUrl) {
+      showToast('Make a selection first with Lasso, Magic Wand, or Object Select');
+      return;
+    }
+    commitSceneChange((prev) => ({
+      ...prev,
+      layers: prev.layers.map((l) =>
+        l.id === activeLayer.id ? { ...l, maskDataUrl: activeSelectionMaskUrl } : l
+      ),
+    }));
+    showToast(`Applied Layer Mask to "${activeLayer.name}"`);
+  }, [activeLayer, activeSelectionMaskUrl, commitSceneChange, showToast]);
+
+  const handleClearLayerMask = useCallback(
+    (layerId: string) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => (l.id === layerId ? { ...l, maskDataUrl: null } : l)),
+      }));
+      showToast('Removed Layer Mask');
+    },
+    [commitSceneChange, showToast]
+  );
+
+  const handleInvertLayerMask = useCallback(
+    (layerId: string) => {
+      const target = scene.layers.find((l) => l.id === layerId);
+      if (!target?.maskDataUrl) return;
+      const img = getCachedImage(target.maskDataUrl);
+      if (!img) return;
+      const c = document.createElement('canvas');
+      c.width = scene.width;
+      c.height = scene.height;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0, scene.width, scene.height);
+      const idata = ctx.getImageData(0, 0, scene.width, scene.height);
+      for (let i = 0; i < idata.data.length; i += 4) {
+        idata.data[i] = 255;
+        idata.data[i + 1] = 255;
+        idata.data[i + 2] = 255;
+        idata.data[i + 3] = 255 - idata.data[i + 3];
+      }
+      ctx.putImageData(idata, 0, 0);
+      const invertedUrl = c.toDataURL('image/png');
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => (l.id === layerId ? { ...l, maskDataUrl: invertedUrl } : l)),
+      }));
+      showToast('Inverted Layer Mask');
+    },
+    [commitSceneChange, scene.height, scene.layers, scene.width, showToast]
+  );
+
+  const handleInitPerspectiveWarp = useCallback(
+    (targetLayerId?: string) => {
+      const lid = targetLayerId ?? activeLayer?.id;
+      if (!lid) return;
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((layer) => {
+          if (layer.id !== lid) return layer;
+          const cellId = getExposedDrawingId(layer, currentFrame);
+          const cell = cellId ? layer.drawings[cellId] : undefined;
+          const strokes = cell ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay] : [];
+          const b =
+            layer.type === 'image'
+              ? { minX: 40, minY: 40, maxX: (layer.imageWidth || prev.width) - 40, maxY: (layer.imageHeight || prev.height) - 40 }
+              : getStrokesBounds(strokes) ?? {
+                  minX: prev.width * 0.25,
+                  minY: prev.height * 0.2,
+                  maxX: prev.width * 0.75,
+                  maxY: prev.height * 0.8,
+                };
+          const restCorners: [Point2D, Point2D, Point2D, Point2D] = [
+            { x: b.minX, y: b.minY },
+            { x: b.maxX, y: b.minY },
+            { x: b.maxX, y: b.maxY },
+            { x: b.minX, y: b.maxY },
+          ];
+          return {
+            ...layer,
+            perspectiveWarp: { id: `persp_${Date.now().toString(36)}`, restCorners },
+            keyframes: layer.keyframes.map((k) => ({ ...k, perspectiveCorners: undefined })),
+          };
+        }),
+      }));
+      showToast('Initialized 4-corner Perspective Warp');
+    },
+    [activeLayer?.id, commitSceneChange, currentFrame, showToast]
+  );
+
+  const handleUpdatePerspectiveCorners = useCallback(
+    (layerId: string, frame: number, corners: [Point2D, Point2D, Point2D, Point2D]) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((layer) => {
+          if (layer.id !== layerId) return layer;
+          const evaluated = evaluateLayerStateAtFrame(layer.keyframes, frame);
+          const idx = layer.keyframes.findIndex((k) => k.frame === frame);
+          const nextKfs = [...layer.keyframes];
+          if (idx >= 0) {
+            nextKfs[idx] = { ...nextKfs[idx], perspectiveCorners: corners };
+          } else {
+            nextKfs.push({
+              frame,
+              transform: evaluated.transform,
+              boneAngles: evaluated.boneAngles,
+              easing: { ...DEFAULT_EASING },
+              perspectiveCorners: corners,
+            });
+            nextKfs.sort((a, b) => a.frame - b.frame);
+          }
+          return { ...layer, keyframes: nextKfs };
+        }),
+      }), false);
+    },
+    [commitSceneChange]
+  );
+
+  const handleResetPerspectiveWarp = useCallback(() => {
+    if (!activeLayer) return;
+    commitSceneChange((prev) => ({
+      ...prev,
+      layers: prev.layers.map((l) =>
+        l.id === activeLayer.id
+          ? { ...l, keyframes: l.keyframes.map((k) => (k.frame === currentFrame ? { ...k, perspectiveCorners: undefined } : k)) }
+          : l
+      ),
+    }));
+    showToast('Reset Perspective Warp corners');
+  }, [activeLayer, commitSceneChange, currentFrame, showToast]);
+
+  const handleRemovePerspectiveWarp = useCallback(() => {
+    if (!activeLayer) return;
+    commitSceneChange((prev) => ({
+      ...prev,
+      layers: prev.layers.map((l) => (l.id === activeLayer.id ? { ...l, perspectiveWarp: null } : l)),
+    }));
+    showToast('Removed Perspective Warp');
+  }, [activeLayer, commitSceneChange, showToast]);
+
+  const handleBakeSpringPhysics = useCallback(
+    (stiffness: number, damping: number) => {
+      if (!activeLayer) return;
+      const baked = bakeSecondaryMotionKeyframes(activeLayer.keyframes, activeLayer.bones, scene.totalFrames, {
+        stiffness,
+        damping,
+      });
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => (l.id === activeLayer.id ? { ...l, keyframes: baked } : l)),
+      }));
+      showToast(`Baked secondary spring physics (${baked.length} keyframes) on "${activeLayer.name}"`);
+    },
+    [activeLayer, commitSceneChange, scene.totalFrames, showToast]
+  );
+
+  const handleGenerateAutoLipSync = useCallback(
+    (dialogueText: string, useAudioLayerId?: string) => {
+      const audioLayer = useAudioLayerId ? scene.layers.find((l) => l.id === useAudioLayerId) : undefined;
+      const exposures =
+        audioLayer?.audioPeaks && audioLayer.audioPeaks.length > 0
+          ? mapAudioPeaksToPhonemes(audioLayer.audioPeaks, scene.totalFrames)
+          : mapTextToPhonemeTimeline(dialogueText, currentFrame, scene.totalFrames);
+
+      const inkPot = scene.palette[0]?.id ?? 'pot-ink';
+      const fillPot = scene.palette.find((p) => p.id.includes('nose') || p.id.includes('orange'))?.id ?? scene.palette[1]?.id ?? inkPot;
+      const mouthCells = buildPrestonBlairMouthCells(scene.width * 0.5, scene.height * 0.56, inkPot, fillPot);
+      const mouthId = `lipsync_${Date.now().toString(36)}`;
+      const mouthLayer: StudioLayer = {
+        id: mouthId,
+        name: 'LipSync_Mouth',
+        type: 'drawing',
+        parentId: null,
+        visible: true,
+        locked: false,
+        solo: false,
+        isSmartObject: true,
+        colorTag: '#F472B6',
+        blendMode: 'source-over',
+        exposures,
+        drawings: mouthCells,
+        keyframes: [{ frame: 1, transform: { ...DEFAULT_TRANSFORM, pivotX: scene.width * 0.5, pivotY: scene.height * 0.56 }, easing: { ...DEFAULT_EASING } }],
+        bones: [],
+        nodePos: { x: 200, y: 80 },
+      };
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: [mouthLayer, ...prev.layers],
+      }));
+      setActiveLayerId(mouthId);
+      showToast('Generated 8-Phoneme Auto Lip-Sync Mouth Symbol! Press Play to watch');
+    },
+    [commitSceneChange, currentFrame, scene.height, scene.layers, scene.palette, scene.totalFrames, scene.width, showToast]
+  );
+
+  const handleApply25DParallaxTurn = useCallback(
+    (turnAmount: number) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((layer, idx) => {
+          if (layer.type !== 'drawing' && layer.type !== 'image') return layer;
+          const evalState = evaluateLayerStateAtFrame(layer.keyframes, currentFrame);
+          // Depth factor: front layers shift opposite to back layers for genuine 2.5D head/body parallax!
+          const depthFactor = evalState.transform.z !== 0 ? evalState.transform.z * 0.15 : (idx - prev.layers.length * 0.4) * -6;
+          const nextTransform: Transform2D = {
+            ...evalState.transform,
+            x: Number((depthFactor * turnAmount * 2.4).toFixed(1)),
+            rotateY: Number((turnAmount * 28).toFixed(1)),
+            scaleX: Number(Math.max(0.55, 1 - Math.abs(turnAmount) * 0.18).toFixed(2)),
+          };
+          const kIdx = layer.keyframes.findIndex((k) => k.frame === currentFrame);
+          const nextKfs = [...layer.keyframes];
+          if (kIdx >= 0) nextKfs[kIdx] = { ...nextKfs[kIdx], transform: nextTransform };
+          else {
+            nextKfs.push({ frame: currentFrame, transform: nextTransform, boneAngles: evalState.boneAngles, easing: { ...DEFAULT_EASING } });
+            nextKfs.sort((a, b) => a.frame - b.frame);
+          }
+          return { ...layer, keyframes: nextKfs };
+        }),
+      }), false);
+    },
+    [commitSceneChange, currentFrame]
+  );
+
+  const handleAssignTurnaroundAngle = useCallback(
+    (angleSlot: string) => {
+      if (!activeLayer || activeLayer.type !== 'drawing') return;
+      const exposed = getExposedDrawingId(activeLayer, currentFrame);
+      if (!exposed) return;
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === activeLayer.id
+            ? { ...l, turnaroundAngles: { ...(l.turnaroundAngles ?? {}), [angleSlot]: exposed } }
+            : l
+        ),
+      }));
+      showToast(`Assigned Drawing #${exposed} to "${angleSlot}" turnaround angle`);
+    },
+    [activeLayer, commitSceneChange, currentFrame, showToast]
+  );
+
+  const handleJumpTurnaroundAngle = useCallback(
+    (angleSlot: string) => {
+      if (!activeLayer || activeLayer.type !== 'drawing') return;
+      const mappedId = activeLayer.turnaroundAngles?.[angleSlot];
+      if (!mappedId) {
+        showToast(`No drawing saved for "${angleSlot}" yet — click Save "${angleSlot}"`);
+        return;
+      }
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === activeLayer.id ? { ...l, exposures: { ...l.exposures, [currentFrame]: mappedId } } : l
+        ),
+      }));
+      showToast(`Switched to "${angleSlot}" turnaround view`);
+    },
+    [activeLayer, commitSceneChange, currentFrame, showToast]
+  );
+
+  const handleSaveLayerComp = useCallback(
+    (name: string) => {
+      const comp = createLayerCompSnapshot(scene, currentFrame, name);
+      commitSceneChange((prev) => ({
+        ...prev,
+        layerComps: [comp, ...(prev.layerComps ?? [])],
+      }));
+      showToast(`Saved Layer Comp "${comp.name}"`);
+    },
+    [commitSceneChange, currentFrame, scene, showToast]
+  );
+
+  const handleApplyLayerComp = useCallback(
+    (comp: LayerCompPreset) => {
+      commitSceneChange((prev) => applyLayerCompToScene(prev, comp, currentFrame));
+      showToast(`Applied Layer Comp "${comp.name}" on Frame ${currentFrame}`);
+    },
+    [commitSceneChange, currentFrame, showToast]
+  );
+
+  const handleDeleteLayerComp = useCallback(
+    (compId: string) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        layerComps: (prev.layerComps ?? []).filter((c) => c.id !== compId),
+      }));
+    },
+    [commitSceneChange]
+  );
+
+  const handleSetCropAspect = useCallback(
+    (ratio: '16:9' | '9:16' | '1:1' | '4:3' | 'full') => {
+      if (ratio === 'full') {
+        setCropBox(null);
+        return;
+      }
+      const target =
+        ratio === '16:9' ? 16 / 9 : ratio === '9:16' ? 9 / 16 : ratio === '1:1' ? 1 : 4 / 3;
+      let w = scene.width;
+      let h = Math.round(w / target);
+      if (h > scene.height) {
+        h = scene.height;
+        w = Math.round(h * target);
+      }
+      setCropBox({
+        x: Math.round((scene.width - w) * 0.5),
+        y: Math.round((scene.height - h) * 0.5),
+        width: w,
+        height: h,
+      });
+      setToolConfig((c) => ({ ...c, activeTool: 'cropTool' }));
+    },
+    [scene.height, scene.width]
+  );
+
+  const handleApplyCrop = useCallback(() => {
+    if (!cropBox) {
+      showToast('Drag a crop box on stage or pick an aspect ratio first');
+      return;
+    }
+    commitSceneChange((prev) => cropSceneAndLayers(prev, cropBox));
+    setCropBox(null);
+    showToast(`Cropped canvas to ${Math.round(cropBox.width)}×${Math.round(cropBox.height)}`);
+  }, [commitSceneChange, cropBox, showToast]);
+
+  const handleAddGradientFillStroke = useCallback(
+    (start: Point2D, end: Point2D) => {
+      if (!activeLayer || activeLayer.type !== 'drawing') return;
+      const startPot = scene.palette.find((p) => p.id === toolConfig.activeColorId);
+      const gradId = `pot_grad_${Date.now().toString(36)}`;
+      const angleDeg = Math.round((Math.atan2(end.y - start.y, end.x - start.x) * 180) / Math.PI);
+      const gradPot: ColourPot = {
+        id: gradId,
+        name: `Grad_${scene.palette.length + 1}`,
+        type: toolConfig.gradientType === 'radial' ? 'radialGradient' : 'linearGradient',
+        color: startPot?.color ?? '#3B82F6',
+        gradientEndColor: toolConfig.gradientEndColor ?? '#38BDF8',
+        gradientAngle: angleDeg,
+        alpha: toolConfig.opacity,
+      };
+      const poly =
+        activeSelectionPolygon.length >= 3
+          ? activeSelectionPolygon.map((p) => ({ x: p.x, y: p.y, pressure: 1 }))
+          : [
+              { x: 0, y: 0, pressure: 1 },
+              { x: scene.width, y: 0, pressure: 1 },
+              { x: scene.width, y: scene.height, pressure: 1 },
+              { x: 0, y: scene.height, pressure: 1 },
+            ];
+      const fillStroke: VectorStroke = {
+        id: `gfill_${Date.now().toString(36)}`,
+        kind: 'fill',
+        colorId: gradId,
+        fillColorId: gradId,
+        points: poly,
+        closed: true,
+        size: 1,
+        minSizeRatio: 1,
+        opacity: toolConfig.opacity,
+        texture: 'solid',
+        hardness: 1,
+      };
+      commitSceneChange((prev) => ({
+        ...prev,
+        palette: [...prev.palette, gradPot],
+        layers: prev.layers.map((l) => {
+          if (l.id !== activeLayer.id) return l;
+          const cellId = getExposedDrawingId(l, currentFrame) ?? '1';
+          const prevCell = l.drawings[cellId] ?? {
+            id: cellId,
+            name: `Drawing_${cellId}`,
+            art: { overlay: [], line: [], colour: [], underlay: [] },
+          };
+          return {
+            ...l,
+            exposures: { ...l.exposures, [currentFrame]: cellId },
+            drawings: {
+              ...l.drawings,
+              [cellId]: {
+                ...prevCell,
+                art: { ...prevCell.art, colour: [...prevCell.art.colour, fillStroke] },
+              },
+            },
+          };
+        }),
+      }));
+      showToast('Applied smooth Gradient fill to Colour Art');
+    },
+    [
+      activeLayer,
+      activeSelectionPolygon,
+      commitSceneChange,
+      currentFrame,
+      scene.height,
+      scene.palette,
+      scene.width,
+      showToast,
+      toolConfig.activeColorId,
+      toolConfig.gradientEndColor,
+      toolConfig.gradientType,
+      toolConfig.opacity,
+    ]
+  );
+
   // Harmony Keyboard Shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName;
+      const inputType = tag === 'INPUT' ? (targetEl as HTMLInputElement).type : '';
+      if (
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        (tag === 'INPUT' && inputType !== 'range' && inputType !== 'checkbox' && inputType !== 'button')
+      ) {
+        return;
+      }
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -960,6 +2269,27 @@ export default function App() {
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        handleSeparateSelectionToLayer(false);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        handleClearSelection();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        setToolConfig((c) => ({ ...c, activeTool: 'freeTransform' }));
+        return;
+      }
+      if (e.key === 'F8') {
+        e.preventDefault();
+        handleConvertSelectionToObject();
+        return;
+      }
+
       const keyMap: Record<string, ToolId> = {
         v: 'select',
         a: 'contour',
@@ -982,19 +2312,26 @@ export default function App() {
         h: 'hand',
         z: 'zoom',
         r: 'rotateView',
+        j: 'spotHeal',
+        s: 'cloneStamp',
+        g: 'gradientTool',
+        f: 'freezeMask',
       };
       const mapped = keyMap[e.key.toLowerCase()];
-      if (mapped) {
+      if (mapped && !e.ctrlKey && !e.metaKey && !e.altKey) {
         setToolConfig((c) => ({ ...c, activeTool: mapped }));
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    handleClearSelection,
+    handleConvertSelectionToObject,
     handleDeleteSelectedStrokes,
     handleExtendExposure,
     handleInsertKeyframe,
     handleRedo,
+    handleSeparateSelectionToLayer,
     handleUndo,
     scene.totalFrames,
   ]);
@@ -1049,9 +2386,17 @@ export default function App() {
   const handleExportWebm = async () => {
     setIsPlaying(false);
     setExportProgress(0);
-    const ok = await exportSceneWebm(scene, (pct) => setExportProgress(pct));
+    const res = await exportSceneVideo(scene, (pct) => setExportProgress(pct), {
+      preferMp4: false,
+      download: true,
+    });
     setExportProgress(null);
-    showToast(ok ? 'Rendered animation movie (.webm)' : 'WebM export unavailable in this browser');
+    if (res.ok) {
+      const kb = Math.max(1, Math.round(res.size / 1024));
+      showToast(`Exported real video ${res.filename} (${kb} KB)`);
+    } else {
+      showToast(res.error || 'Video export unavailable in this browser');
+    }
   };
 
   const handleImportJson = (file: File) => {
@@ -1108,11 +2453,38 @@ export default function App() {
         setToolConfig((c) => ({ ...c, activeColorId: scene.palette[0]?.id ?? 'pot-ink' }));
       }
     },
+    onSelectLayer: (id: string) => {
+      setActiveLayerId(id);
+      setSelectedStrokeIds([]);
+    },
+    onRenameLayer: handleRenameLayer,
+    onDuplicateLayer: handleDuplicateLayer,
+    onDeleteLayer: (layerId: string) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers
+          .filter((l) => l.id !== layerId)
+          .map((l) => (l.parentId === layerId ? { ...l, parentId: null, rigParentBoneId: null, rigLocked: false } : l)),
+        connections: prev.connections.filter(
+          (c) => c.fromNodeId !== layerId && c.toNodeId !== layerId
+        ),
+      }));
+      if (activeLayerId === layerId) {
+        const fallback = scene.layers.find((l) => l.id !== layerId);
+        if (fallback) setActiveLayerId(fallback.id);
+      }
+      setSelectedStrokeIds([]);
+      showToast('Deleted drawing layer');
+    },
+    onAddDrawingLayer: handleAddDrawingLayer,
+    onResetLayerTransform: handleResetLayerTransform,
+    onOneTapFillSelected: handleOneTapFillSelected,
     onDuplicateSelectedStrokes: handleDuplicateSelectedStrokes,
     onDeleteSelectedStrokes: handleDeleteSelectedStrokes,
     onUpdateLayerTransform: (patch: Partial<Transform2D>) => {
       if (!activeLayer) return;
-      handleUpdateLayerKeyframe(activeLayer.id, currentFrame, () => ({ transform: patch }));
+      const safePatch = activeLayer.rigLocked ? { ...patch, x: 0, y: 0 } : patch;
+      handleUpdateLayerKeyframe(activeLayer.id, currentFrame, () => ({ transform: safePatch }));
     },
     onUpdateLayerBlendMode: (blendMode: BlendMode) => {
       if (!activeLayer) return;
@@ -1238,6 +2610,10 @@ export default function App() {
       }));
       showToast(`Saved "${newTpl.name}" to Library`);
     },
+    hasLassoSelection: activeSelectionPolygon.length >= 3,
+    onAddSelectedTo3DSpace: handleAddSelectedTo3DSpace,
+    onConvertLassoToSingleObject: handleConvertLassoToSingleObject,
+    onInsertKeyframe: handleInsertKeyframe,
   };
 
   const timelineProps = {
@@ -1357,6 +2733,14 @@ export default function App() {
         onExportWebm={handleExportWebm}
         onOpenExportStudio={() => setExportModalOpen(true)}
         onOpenSceneSettings={() => setSettingsOpen(true)}
+        proStudioOpen={proStudioOpen || mobileSheet === 'proStudio'}
+        onToggleProStudio={() => {
+          if (typeof window !== 'undefined' && window.innerWidth < 768) {
+            setMobileSheet((prev) => (prev === 'proStudio' ? null : 'proStudio'));
+          } else {
+            setProStudioOpen((o) => !o);
+          }
+        }}
       />
 
       {/* Middle Studio Workspace: Left Tool Dock + Center Viewport + Right Docked Inspector */}
@@ -1384,6 +2768,10 @@ export default function App() {
               selectedBoneId={selectedBoneId}
               onSelectStrokes={setSelectedStrokeIds}
               onSelectBone={setSelectedBoneId}
+              onSelectLayer={(id: string) => {
+                setActiveLayerId(id);
+                setSelectedStrokeIds([]);
+              }}
               onChangeViewSettings={(patch) => setViewSettings((v) => ({ ...v, ...patch }))}
               onChangeToolConfig={(patch) => setToolConfig((c) => ({ ...c, ...patch }))}
               onCommitDrawingMutation={handleCommitDrawingMutation}
@@ -1396,6 +2784,7 @@ export default function App() {
                   ),
                 }));
               }}
+              onPlaceRigBone={handlePlaceRigBone}
               onUpdateDeformerKeyframe={handleUpdateDeformerKeyframe}
               onInitLayerDeformer={handleInitLayerDeformer}
               onAddPuppetPin={handleAddPuppetPin}
@@ -1405,6 +2794,23 @@ export default function App() {
               onUndo={handleUndo}
               onRedo={handleRedo}
               onStatusMessage={showToast}
+              activeSelectionMask={activeSelectionMask}
+              activeSelectionMaskUrl={activeSelectionMaskUrl}
+              activeSelectionPolygon={activeSelectionPolygon}
+              cropBox={cropBox}
+              onUpdateSelection={(mask, maskUrl, poly) => {
+                setActiveSelectionMask(mask);
+                setActiveSelectionMaskUrl(maskUrl);
+                setActiveSelectionPolygon(poly);
+              }}
+              onUpdateCropBox={setCropBox}
+              onUpdateLayerImage={handleUpdateLayerImage}
+              onUpdateLayerFreezeMask={handleUpdateLayerFreezeMask}
+              onInitPerspectiveWarp={handleInitPerspectiveWarp}
+              onUpdatePerspectiveCorners={handleUpdatePerspectiveCorners}
+              onAddGradientFillStroke={handleAddGradientFillStroke}
+              onAddSelectedTo3DSpace={handleAddSelectedTo3DSpace}
+              onConvertLassoToSingleObject={handleConvertLassoToSingleObject}
             />
           )}
 
@@ -1414,14 +2820,29 @@ export default function App() {
               currentFrame={currentFrame}
               activeLayerId={activeLayerId}
               onSelectLayer={setActiveLayerId}
-              onUpdateLayerZ={(layerId, z) =>
-                handleUpdateLayerKeyframe(layerId, currentFrame, () => ({ transform: { z } }))
+              onUpdateLayer3DTransform={(layerId, patch) =>
+                handleUpdateLayerKeyframe(layerId, currentFrame, () => ({ transform: patch }))
               }
-              onUpdateLayer3DRotation={(layerId, rotateX, rotateY) =>
-                handleUpdateLayerKeyframe(layerId, currentFrame, () => ({
-                  transform: { rotateX, rotateY },
-                }))
-              }
+              onUpdateLayer3DVfx={handleUpdateLayer3DVfx}
+              onRecord3DKeyframe={(layerId) => {
+                handleUpdateLayerKeyframe(layerId, currentFrame, () => ({ transform: {} }));
+                showToast(`Recorded 3D keyframe at Frame ${currentFrame}`);
+              }}
+              onAddActiveTo3DSpace={handleAddSelectedTo3DSpace}
+              onRemoveFrom3DSpace={handleRemoveFrom3DSpace}
+              onBackToCamera={() => setWorkspaceView('camera')}
+            />
+          )}
+
+          {workspaceView === 'graph' && (
+            <GraphEditorView
+              scene={scene}
+              currentFrame={currentFrame}
+              activeLayerId={activeLayerId}
+              onSetFrame={(f) => setCurrentFrame(Math.max(1, Math.min(scene.totalFrames, f)))}
+              onSelectLayer={setActiveLayerId}
+              onUpdateLayerEasing={inspectorProps.onUpdateLayerEasing}
+              onUpdateLayerTransform={inspectorProps.onUpdateLayerTransform}
             />
           )}
 
@@ -1473,11 +2894,19 @@ export default function App() {
                 showToast('Connected node cable');
               }}
               onDeleteConnection={(connectionId: string) => {
+                const targetConn = scene.connections.find((c) => c.id === connectionId);
+                const childLayer = targetConn
+                  ? scene.layers.find((l) => l.id === targetConn.toNodeId)
+                  : undefined;
+                if (childLayer?.rigLocked && childLayer.parentId === targetConn?.fromNodeId) {
+                  showToast('Rigged child is permanently attached to parent — cannot detach!');
+                  return;
+                }
                 commitSceneChange((prev) => {
                   const conn = prev.connections.find((c) => c.id === connectionId);
                   const nextLayers = conn
                     ? prev.layers.map((l) =>
-                        l.id === conn.toNodeId && l.parentId === conn.fromNodeId
+                        l.id === conn.toNodeId && l.parentId === conn.fromNodeId && !l.rigLocked
                           ? { ...l, parentId: null }
                           : l
                       )
@@ -1564,12 +2993,65 @@ export default function App() {
             <div
               role="status"
               aria-live="polite"
-              className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 px-3 py-1.5 rounded-md bg-[#18181B]/92 border border-[#3F3F46] text-xs text-[#F4F4F5] shadow-lg whitespace-nowrap"
+              className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 z-30 px-3 py-1.5 rounded-md bg-[#18181B]/95 border border-[#3F3F46] text-xs text-[#F4F4F5] shadow-lg max-w-[calc(100%-24px)] truncate text-center"
             >
               {statusToast}
             </div>
           )}
         </div>
+
+        {/* Desktop Photoshop & Animate Pro Studio Drawer (Toggleable via TopBar PS Studio button) */}
+        {proStudioOpen && (
+          <div className="hidden md:flex shrink-0">
+            <ProStudioPanel
+              scene={scene}
+              currentFrame={currentFrame}
+              activeLayer={activeLayer}
+              toolConfig={toolConfig}
+              hasActiveSelection={Boolean(activeSelectionMaskUrl || activeSelectionPolygon.length >= 3)}
+              selectedStrokeCount={selectedStrokeIds.length}
+              cropBox={cropBox}
+              onClose={() => setProStudioOpen(false)}
+              onChangeToolConfig={(patch) => setToolConfig((c) => ({ ...c, ...patch }))}
+              onSelectTool={(t) => setToolConfig((c) => ({ ...c, activeTool: t }))}
+              onSelectLayer={timelineProps.onSelectLayer}
+              onAddDrawingLayer={handleAddDrawingLayer}
+              onImportPngLayer={handleImportPngLayer}
+              onAddAdjustmentLayer={handleAddAdjustmentLayer}
+              onUpdateAdjustmentConfig={handleUpdateAdjustmentConfig}
+              onDuplicateLayer={handleDuplicateLayer}
+              onDeleteLayer={timelineProps.onDeleteLayer}
+              onMoveLayerOrder={handleMoveLayerOrder}
+              onToggleLayerVisible={timelineProps.onToggleLayerVisible}
+              onToggleClippingMask={handleToggleClippingMask}
+              onToggleSmartObject={handleToggleSmartObject}
+              onAddEyeballClippingRig={handleAddEyeballClippingRig}
+              onConvertSelectionToObject={handleConvertSelectionToObject}
+              onSeparateSelectionToLayer={handleSeparateSelectionToLayer}
+              onApplySelectionAsLayerMask={handleApplySelectionAsLayerMask}
+              onClearLayerMask={handleClearLayerMask}
+              onInvertLayerMask={handleInvertLayerMask}
+              onClearSelection={handleClearSelection}
+              onInitPerspectiveWarp={() => handleInitPerspectiveWarp()}
+              onResetPerspectiveWarp={handleResetPerspectiveWarp}
+              onRemovePerspectiveWarp={handleRemovePerspectiveWarp}
+              onClearFreezeMask={() => activeLayer && handleUpdateLayerFreezeMask(activeLayer.id, null)}
+              onBakeSpringPhysics={handleBakeSpringPhysics}
+              onSetCropAspect={handleSetCropAspect}
+              onApplyCrop={handleApplyCrop}
+              onSubstituteDrawing={inspectorProps.onSubstituteDrawing}
+              onDuplicateDrawing={handleDuplicateDrawing}
+              onCreateBlankDrawing={handleCreateBlankDrawing}
+              onGenerateAutoLipSync={handleGenerateAutoLipSync}
+              onApply25DParallaxTurn={handleApply25DParallaxTurn}
+              onAssignTurnaroundAngle={handleAssignTurnaroundAngle}
+              onJumpTurnaroundAngle={handleJumpTurnaroundAngle}
+              onSaveLayerComp={handleSaveLayerComp}
+              onApplyLayerComp={handleApplyLayerComp}
+              onDeleteLayerComp={handleDeleteLayerComp}
+            />
+          </div>
+        )}
 
         {/* Desktop Right Docked Inspector (284px) */}
         <div className="hidden md:flex w-[284px] shrink-0">
@@ -1638,7 +3120,11 @@ export default function App() {
               <div className="w-10 h-1 rounded-full bg-[#52525B] mx-auto" aria-hidden="true" />
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-white capitalize">
-                  {mobileSheet === 'tool' ? 'Tool Properties' : mobileSheet}
+                  {mobileSheet === 'tool'
+                    ? 'Tool Properties'
+                    : mobileSheet === 'proStudio'
+                      ? 'Layers, Masks & Symbols'
+                      : mobileSheet}
                 </span>
                 <button
                   type="button"
@@ -1666,6 +3152,58 @@ export default function App() {
                 <RightInspector {...inspectorProps} />
               )}
               {mobileSheet === 'timeline' && <TimelinePanel {...timelineProps} compactMobile />}
+              {mobileSheet === 'proStudio' && (
+                <ProStudioPanel
+                  scene={scene}
+                  currentFrame={currentFrame}
+                  activeLayer={activeLayer}
+                  toolConfig={toolConfig}
+                  hasActiveSelection={Boolean(activeSelectionMaskUrl || activeSelectionPolygon.length >= 3)}
+                  selectedStrokeCount={selectedStrokeIds.length}
+                  cropBox={cropBox}
+                  hideHeader
+                  onChangeToolConfig={(patch) => setToolConfig((c) => ({ ...c, ...patch }))}
+                  onSelectTool={(t) => {
+                    setToolConfig((c) => ({ ...c, activeTool: t }));
+                    setMobileSheet(null);
+                  }}
+                  onSelectLayer={timelineProps.onSelectLayer}
+                  onAddDrawingLayer={handleAddDrawingLayer}
+                  onImportPngLayer={handleImportPngLayer}
+                  onAddAdjustmentLayer={handleAddAdjustmentLayer}
+                  onUpdateAdjustmentConfig={handleUpdateAdjustmentConfig}
+                  onDuplicateLayer={handleDuplicateLayer}
+                  onDeleteLayer={timelineProps.onDeleteLayer}
+                  onMoveLayerOrder={handleMoveLayerOrder}
+                  onToggleLayerVisible={timelineProps.onToggleLayerVisible}
+                  onToggleClippingMask={handleToggleClippingMask}
+                  onToggleSmartObject={handleToggleSmartObject}
+                  onAddEyeballClippingRig={handleAddEyeballClippingRig}
+                  onConvertSelectionToObject={handleConvertSelectionToObject}
+                  onSeparateSelectionToLayer={handleSeparateSelectionToLayer}
+                  onApplySelectionAsLayerMask={handleApplySelectionAsLayerMask}
+                  onClearLayerMask={handleClearLayerMask}
+                  onInvertLayerMask={handleInvertLayerMask}
+                  onClearSelection={handleClearSelection}
+                  onInitPerspectiveWarp={() => handleInitPerspectiveWarp()}
+                  onResetPerspectiveWarp={handleResetPerspectiveWarp}
+                  onRemovePerspectiveWarp={handleRemovePerspectiveWarp}
+                  onClearFreezeMask={() => activeLayer && handleUpdateLayerFreezeMask(activeLayer.id, null)}
+                  onBakeSpringPhysics={handleBakeSpringPhysics}
+                  onSetCropAspect={handleSetCropAspect}
+                  onApplyCrop={handleApplyCrop}
+                  onSubstituteDrawing={inspectorProps.onSubstituteDrawing}
+                  onDuplicateDrawing={handleDuplicateDrawing}
+                  onCreateBlankDrawing={handleCreateBlankDrawing}
+                  onGenerateAutoLipSync={handleGenerateAutoLipSync}
+                  onApply25DParallaxTurn={handleApply25DParallaxTurn}
+                  onAssignTurnaroundAngle={handleAssignTurnaroundAngle}
+                  onJumpTurnaroundAngle={handleJumpTurnaroundAngle}
+                  onSaveLayerComp={handleSaveLayerComp}
+                  onApplyLayerComp={handleApplyLayerComp}
+                  onDeleteLayerComp={handleDeleteLayerComp}
+                />
+              )}
             </div>
           </div>
         </div>
@@ -1674,6 +3212,7 @@ export default function App() {
       {/* Export Studio Modal */}
       {exportModalOpen && (
         <ExportModal
+          open={exportModalOpen}
           scene={scene}
           currentFrame={currentFrame}
           onClose={() => setExportModalOpen(false)}

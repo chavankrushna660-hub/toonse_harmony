@@ -1,6 +1,6 @@
 export type ArtSubLayerId = 'overlay' | 'line' | 'colour' | 'underlay';
 
-export type WorkspaceView = 'camera' | 'drawing' | 'stage3d' | 'node' | 'xsheet';
+export type WorkspaceView = 'camera' | 'drawing' | 'stage3d' | 'graph' | 'node' | 'xsheet';
 
 export type ToolId =
   | 'select'
@@ -27,7 +27,24 @@ export type ToolId =
   | 'puppetWarp'
   | 'hand'
   | 'zoom'
-  | 'rotateView';
+  | 'rotateView'
+  // === Strictly Additive Photoshop & Adobe Animate Pro Tools ===
+  | 'freeTransform'
+  | 'perspectiveWarp'
+  | 'ikBone'
+  | 'objectSelect'
+  | 'magicWand'
+  | 'polyLasso'
+  | 'penBezier'
+  | 'curvePull'
+  | 'smudge'
+  | 'cloneStamp'
+  | 'spotHeal'
+  | 'contentAwareMove'
+  | 'mixerBrush'
+  | 'gradientTool'
+  | 'cropTool'
+  | 'freezeMask';
 
 export type BrushTextureId =
   | 'solid'
@@ -43,7 +60,12 @@ export type BrushTextureId =
   | 'softRound'
   | 'technicalPen';
 
-export type LiquifyMode = 'push' | 'twirlCW' | 'twirlCCW' | 'bloat' | 'pucker' | 'smooth';
+export type LiquifyMode = 'push' | 'twirlCW' | 'twirlCCW' | 'bloat' | 'pucker' | 'smooth' | 'freeze' | 'thaw';
+export interface LiquifyFreezeZone {
+  x: number;
+  y: number;
+  r: number;
+}
 export type SymmetryMode = 'off' | 'vertical' | 'horizontal' | 'quad' | 'radial6';
 export type DeformerType =
   | 'bone'
@@ -57,8 +79,39 @@ export type DeformerType =
 export type PaintBucketMode = 'paint' | 'paintUnpainted' | 'repaint' | 'unpaint';
 export type CloseGapLevel = 'none' | 'small' | 'medium' | 'large';
 export type BlendMode = 'source-over' | 'multiply' | 'screen' | 'overlay' | 'lighter';
-export type LayerType = 'drawing' | 'peg' | 'camera' | 'effect' | 'audio';
+export type LayerType = 'drawing' | 'peg' | 'camera' | 'effect' | 'audio' | 'image' | 'adjustment';
 export type EffectType = 'blur' | 'shadow' | 'glow' | 'colorScale' | 'transparency' | 'hueSat';
+export type AdjustmentKind = 'hueSat' | 'solidColor' | 'brightnessContrast';
+
+export interface AdjustmentLayerConfig {
+  kind: AdjustmentKind;
+  hue: number; // -180..180
+  saturation: number; // -100..100
+  lightness: number; // -100..100
+  brightness: number; // -100..100
+  contrast: number; // -100..100
+  solidColor: string;
+  opacity: number; // 0..1
+}
+
+export interface PerspectiveWarpQuad {
+  id?: string;
+  restCorners: [Point2D, Point2D, Point2D, Point2D]; // TL, TR, BR, BL
+}
+
+export interface LayerCompPreset {
+  id: string;
+  name: string;
+  layerStates: Record<
+    string,
+    {
+      visible: boolean;
+      transform: Transform2D;
+      boneAngles: Record<string, number>;
+      exposedDrawingId?: string;
+    }
+  >;
+}
 
 export interface Point2D {
   x: number;
@@ -110,6 +163,7 @@ export interface VectorStroke {
   fontFamily?: string;
   fontWeight?: number;
   groupId?: string;
+  customColor?: string;
 }
 
 export interface DrawingArtLayers {
@@ -131,13 +185,33 @@ export interface Transform2D {
   z: number; // 3D Multiplane depth (-500 foreground .. +800 background)
   scaleX: number;
   scaleY: number;
+  scaleZ?: number; // 3D depth scale (0.1 .. 3.0)
   rotation: number; // Z-roll degrees
   rotateX: number; // 3D Pitch degrees
   rotateY: number; // 3D Yaw degrees
   skewX: number;
+  skewY?: number; // Vertical shear degrees (-60..60)
+  perspectiveX?: number; // Horizontal projective perspective tilt (-100..100)
+  perspectiveY?: number; // Vertical projective perspective tilt (-100..100)
   pivotX: number;
   pivotY: number;
   opacity: number;
+}
+
+export type Vfx3DPreset = 'none' | 'sparks' | 'snow' | 'embers' | 'rain' | 'dust' | 'aura';
+
+export interface Layer3DVfxConfig {
+  enabled: boolean;
+  preset: Vfx3DPreset;
+  glowIntensity: number; // 0..100
+  glowColor: string;
+  extrudeDepth: number; // 0..40 (3D thickness layers)
+  lightAngle: number; // -180..180 degrees
+  lightIntensity: number; // 0..100
+  fogDensity: number; // 0..100
+  particleCount: number; // 0..120
+  chromaticAberration: number; // 0..20
+  shadowDepth: number; // 0..60
 }
 
 export interface EasingCurve {
@@ -198,6 +272,7 @@ export interface Keyframe {
   meshVertices?: Point2D[];
   puppetPinOffsets?: Record<string, { dx: number; dy: number; rot?: number }>;
   shapeTween?: boolean; // Adobe Animate vector shape morphing to next drawing!
+  perspectiveCorners?: [Point2D, Point2D, Point2D, Point2D]; // 4-corner projective warp pose
 }
 
 export interface BoneNode {
@@ -266,6 +341,27 @@ export interface StudioLayer {
   audioName?: string;
   audioPeaks?: number[];
   nodePos: Point2D;
+  // === Strictly Additive Photoshop & Animate Layer Extensions ===
+  imageDataUrl?: string; // Raster PNG/Image layer pixel source
+  imageWidth?: number;
+  imageHeight?: number;
+  clippedToLayerId?: string | null; // Photoshop Clipping Mask (Ctrl+Alt+G)
+  maskDataUrl?: string | null; // Layer Mask / Select & Mask alpha PNG
+  maskInverted?: boolean;
+  isSmartObject?: boolean; // Non-destructive Smart Object / Graphic Symbol container
+  adjustment?: AdjustmentLayerConfig; // Non-destructive Adjustment Layer
+  perspectiveWarp?: PerspectiveWarpQuad | null; // 4-corner Homography Perspective Warp
+  freezeMaskDataUrl?: string | null; // Liquify Freeze Mask (protects nose/chin)
+  turnaroundAngles?: Record<string, string>; // 360° 5-angle slots (front, 3/4L, side, 3/4B, back) -> drawingId
+  // === Cross-Drawing Permanent Bone Rigging & Selected-Only Deformer Scope ===
+  rigParentBoneId?: string | null; // Parent layer's BoneNode id this drawing is permanently welded to
+  rigLocked?: boolean; // When true, child drawing cannot detach from its parent bone joint
+  rigJointLocal?: Point2D; // Local joint anchor point pinned to parent bone
+  deformerTargetStrokeIds?: string[] | null; // When set, Curve/Envelope/Mesh/Puppet deformers apply strictly to these selected strokes
+  // === 3D Space Scoping, 3D VFX, & Lasso-Merged Single Unified Object ===
+  in3DSpace?: boolean; // Strictly true only for drawings explicitly added to 3D Space
+  vfx3D?: Layer3DVfxConfig | null; // Real-time 3D effects & VFX (extrude, glow, lighting, particles, fog, shadow)
+  isUnifiedObject?: boolean; // True for Lasso-converted Single Unified Objects (always selects as 1 object with 1 bounding box)
 }
 
 export interface NodeConnection {
@@ -341,6 +437,28 @@ export interface ToolConfig {
   boneMode: 'setup' | 'pose';
   boneKind: 'bone' | 'gameBone' | 'shapeAware';
   puppetMode: 'addPin' | 'posePin';
+  // === Strictly Additive PS & Animate Pro Tool Configs ===
+  wandTolerance?: number; // 0..120 (0-5 exact pixel match)
+  wandContiguous?: boolean;
+  selectFeather?: number; // 0..20px Select & Mask feather
+  selectShiftEdge?: number; // -8..8px Select & Mask expand/contract
+  healMode?: 'remove' | 'spotHeal' | 'patch';
+  healSize?: number;
+  smudgeSize?: number;
+  smudgeStrength?: number; // 0.1..0.95
+  cloneSize?: number;
+  cloneSource?: Point2D | null;
+  mixerSize?: number;
+  mixerWetness?: number; // 0..1
+  mixerMix?: number; // 0..1
+  gradientType?: 'linear' | 'radial';
+  gradientEndColor?: string;
+  polyLassoMode?: 'polygonal' | 'freehand';
+  freeTransformPivotVisible?: boolean;
+  freeTransformDistortMode?: boolean;
+  freezeBrushSize?: number;
+  freezeEraseMode?: boolean;
+  autoSelectOnDraw?: boolean; // Automatically select drawn artwork & show 8-handle bounding box
 }
 
 export interface StageViewSettings {
@@ -380,6 +498,7 @@ export interface AnimationScene {
   connections: NodeConnection[];
   library: LibraryTemplate[];
   masterController?: MasterControllerState;
+  layerComps?: LayerCompPreset[];
 }
 
 export const DEFAULT_TRANSFORM: Transform2D = {
@@ -388,10 +507,14 @@ export const DEFAULT_TRANSFORM: Transform2D = {
   z: 0,
   scaleX: 1,
   scaleY: 1,
+  scaleZ: 1,
   rotation: 0,
   rotateX: 0,
   rotateY: 0,
   skewX: 0,
+  skewY: 0,
+  perspectiveX: 0,
+  perspectiveY: 0,
   pivotX: 0,
   pivotY: 0,
   opacity: 1,

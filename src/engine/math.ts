@@ -57,17 +57,18 @@ export function invertMatrix(m: Matrix2D): Matrix2D {
 
 /**
  * Builds a Harmony-compatible 2D transform matrix around a pivot point:
- * Translate(x + pivotX, y + pivotY) * Rotate(rotation) * Skew(skewX) * Scale(scaleX, scaleY) * Translate(-pivotX, -pivotY)
+ * Translate(x + pivotX, y + pivotY) * Rotate(rotation) * Skew(skewX, skewY) * Scale(scaleX, scaleY) * Translate(-pivotX, -pivotY)
  */
 export function transformToMatrix(t: Transform2D): Matrix2D {
   const rad = (t.rotation * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
-  const skewTan = Math.tan(((t.skewX || 0) * Math.PI) / 180);
+  const skewXTan = Math.tan(((t.skewX || 0) * Math.PI) / 180);
+  const skewYTan = Math.tan(((t.skewY || 0) * Math.PI) / 180);
 
   const tToPivot: Matrix2D = { a: 1, b: 0, c: 0, d: 1, e: t.x + t.pivotX, f: t.y + t.pivotY };
   const rot: Matrix2D = { a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 };
-  const skew: Matrix2D = { a: 1, b: 0, c: skewTan, d: 1, e: 0, f: 0 };
+  const skew: Matrix2D = { a: 1, b: skewYTan, c: skewXTan, d: 1, e: 0, f: 0 };
   const scale: Matrix2D = { a: t.scaleX, b: 0, c: 0, d: t.scaleY, e: 0, f: 0 };
   const tBack: Matrix2D = { a: 1, b: 0, c: 0, d: 1, e: -t.pivotX, f: -t.pivotY };
 
@@ -75,6 +76,64 @@ export function transformToMatrix(t: Transform2D): Matrix2D {
     multiplyMatrix(multiplyMatrix(multiplyMatrix(tToPivot, rot), skew), scale),
     tBack
   );
+}
+
+/**
+ * Computes a projective 4-corner destination quad from horizontal/vertical perspective tilt sliders (-100..100).
+ * Used to drive real 3x3 homography perspective distortion from Transform sliders.
+ */
+export function computePerspectiveQuadFromTilt(
+  bounds: { minX: number; minY: number; maxX: number; maxY: number },
+  perspectiveX = 0,
+  perspectiveY = 0
+): {
+  restCorners: [Point2D, Point2D, Point2D, Point2D];
+  posedCorners: [Point2D, Point2D, Point2D, Point2D];
+} {
+  const { minX, minY, maxX, maxY } = bounds;
+  const w = Math.max(8, maxX - minX);
+  const h = Math.max(8, maxY - minY);
+  const px = Math.max(-100, Math.min(100, perspectiveX)) / 100;
+  const py = Math.max(-100, Math.min(100, perspectiveY)) / 100;
+
+  // Horizontal perspective pinches left or right edge vertically; vertical perspective pinches top or bottom edge horizontally
+  const leftInsetY = px > 0 ? px * h * 0.32 : 0;
+  const rightInsetY = px < 0 ? -px * h * 0.32 : 0;
+  const topInsetX = py > 0 ? py * w * 0.32 : 0;
+  const botInsetX = py < 0 ? -py * w * 0.32 : 0;
+
+  const restCorners: [Point2D, Point2D, Point2D, Point2D] = [
+    { x: minX, y: minY },
+    { x: maxX, y: minY },
+    { x: maxX, y: maxY },
+    { x: minX, y: maxY },
+  ];
+  const posedCorners: [Point2D, Point2D, Point2D, Point2D] = [
+    { x: minX + topInsetX, y: minY + leftInsetY },
+    { x: maxX - topInsetX, y: minY + rightInsetY },
+    { x: maxX - botInsetX, y: maxY - rightInsetY },
+    { x: minX + botInsetX, y: maxY - leftInsetY },
+  ];
+  return { restCorners, posedCorners };
+}
+
+/**
+ * Transforms an array of StrokePoints (and optional Bezier handles) by a 2D affine matrix.
+ */
+export function transformStrokePointsByMatrix(
+  points: StrokePoint[],
+  matrix: Matrix2D
+): StrokePoint[] {
+  return points.map((pt) => {
+    const mapped = applyMatrix(matrix, pt);
+    return {
+      ...pt,
+      x: mapped.x,
+      y: mapped.y,
+      inHandle: pt.inHandle ? applyMatrix(matrix, pt.inHandle) : undefined,
+      outHandle: pt.outHandle ? applyMatrix(matrix, pt.outHandle) : undefined,
+    };
+  });
 }
 
 /**
@@ -135,10 +194,14 @@ export function interpolateTransform(a: Transform2D, b: Transform2D, t: number):
     z: lerp(a.z || 0, b.z || 0, t),
     scaleX: lerp(a.scaleX, b.scaleX, t),
     scaleY: lerp(a.scaleY, b.scaleY, t),
+    scaleZ: lerp(a.scaleZ ?? 1, b.scaleZ ?? 1, t),
     rotation: lerp(a.rotation, b.rotation, t),
     rotateX: lerp(a.rotateX || 0, b.rotateX || 0, t),
     rotateY: lerp(a.rotateY || 0, b.rotateY || 0, t),
-    skewX: lerp(a.skewX, b.skewX, t),
+    skewX: lerp(a.skewX || 0, b.skewX || 0, t),
+    skewY: lerp(a.skewY || 0, b.skewY || 0, t),
+    perspectiveX: lerp(a.perspectiveX || 0, b.perspectiveX || 0, t),
+    perspectiveY: lerp(a.perspectiveY || 0, b.perspectiveY || 0, t),
     pivotX: lerp(a.pivotX, b.pivotX, t),
     pivotY: lerp(a.pivotY, b.pivotY, t),
     opacity: lerp(a.opacity, b.opacity, t),
@@ -202,7 +265,9 @@ export function evaluateLayerStateAtFrame(
 }
 
 /**
- * Computes the world transform matrix & compounded opacity for a layer by walking its Peg parent chain.
+ * Computes the world transform matrix & compounded opacity for a layer by walking its Peg / Rig Parent chain.
+ * When a child drawing is permanently bone-rigged to a parent layer's bone (`rigParentBoneId`),
+ * the parent bone's posed deltaMatrix is composed directly so the child stays welded to the joint with 0 detachment.
  */
 export function evaluateWorldTransform(
   layer: StudioLayer,
@@ -224,9 +289,23 @@ export function evaluateWorldTransform(
   let localTransform = { ...DEFAULT_TRANSFORM };
   let boneAngles: Record<string, number> = {};
 
-  for (const item of chain) {
+  for (let i = 0; i < chain.length; i++) {
+    const item = chain[i];
+    const nextChild = chain[i + 1];
     const state = evaluateLayerStateAtFrame(item.keyframes, frame);
     matrix = multiplyMatrix(matrix, transformToMatrix(state.transform));
+
+    // Permanent cross-drawing bone attachment: weld child drawing directly to parent bone's posed matrix!
+    if (nextChild && nextChild.rigParentBoneId && item.bones && item.bones.length > 0) {
+      const posedParentBones = solveBoneChain(item.bones, state.boneAngles);
+      const targetParentBone =
+        posedParentBones.find((pb) => pb.bone.id === nextChild.rigParentBoneId) ??
+        posedParentBones[posedParentBones.length - 1];
+      if (targetParentBone) {
+        matrix = multiplyMatrix(matrix, targetParentBone.deltaMatrix);
+      }
+    }
+
     opacity *= state.transform.opacity;
     if (item.id === layer.id) {
       localTransform = state.transform;
