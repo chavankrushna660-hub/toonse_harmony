@@ -15,6 +15,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { WorkspaceView } from '../engine/types';
+import { ThemeMoonIcon, ThemeSunIcon } from './ToolIcons';
 
 interface TopBarProps {
   sceneName: string;
@@ -23,6 +24,8 @@ interface TopBarProps {
   canUndo: boolean;
   canRedo: boolean;
   exportProgress: number | null;
+  theme: 'dark' | 'light';
+  onToggleTheme: () => void;
   onChangeView: (view: WorkspaceView) => void;
   onTogglePlay: () => void;
   onUndo: () => void;
@@ -56,6 +59,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   canUndo,
   canRedo,
   exportProgress,
+  theme,
+  onToggleTheme,
   onChangeView,
   onTogglePlay,
   onUndo,
@@ -76,7 +81,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   return (
-    <header className="h-11 bg-[#232326] border-b border-[#161618] px-1.5 sm:px-2.5 flex items-center justify-between gap-1 sm:gap-3 shrink-0 z-30 select-none">
+    <header className="h-11 bg-[var(--bg-panel)] border-b border-[var(--border-subtle)] px-1.5 sm:px-2.5 flex items-center justify-between gap-1 sm:gap-3 shrink-0 z-30 select-none">
       {/* Zone 1: Brand Wordmark + File Menu */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
         <button
@@ -84,13 +89,13 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={() => setMenuOpen((o) => !o)}
           aria-label="ToonSe Project Menu"
           aria-expanded={menuOpen}
-          className="h-8 px-2 sm:px-2.5 rounded bg-[#2E2E32] hover:bg-[#3A3A40] border border-[#3F3F46] flex items-center gap-2 text-xs sm:text-sm font-bold tracking-tight text-white whitespace-nowrap shrink-0 transition-colors"
+          className="h-8 px-2 sm:px-2.5 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] flex items-center gap-0.5 text-xs sm:text-sm font-bold tracking-tight text-[var(--text-primary)] whitespace-nowrap shrink-0 transition-colors"
         >
-          <span className="text-[#3B82F6]">Toon</span>
-          <span className="-ml-2 text-white">Se</span>
+          <span className="text-[var(--accent)]">Toon</span>
+          <span>Se</span>
         </button>
 
-        <span className="hidden lg:inline text-xs text-[#A1A1AA] truncate max-w-[160px] font-mono">
+        <span className="hidden lg:inline text-xs text-[var(--text-muted)] truncate max-w-[160px] font-mono">
           {sceneName}
         </span>
 
@@ -104,7 +109,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <div
               role="menu"
               aria-label="Scene File Actions"
-              className="absolute left-0 top-10 w-56 bg-[#2B2B2F] border border-[#424248] rounded-lg shadow-xl py-1.5 z-50 text-xs"
+              className="absolute left-0 top-10 w-56 bg-[var(--bg-elevated)] border border-[var(--border-strong)] rounded-lg shadow-xl py-1.5 z-50 text-xs"
             >
               <button
                 type="button"
@@ -113,7 +118,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onNewScene();
                 }}
-                className="w-full px-3 py-2 text-left text-[#E4E4E7] hover:bg-[#3B82F6] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
               >
                 <FilePlus className="w-3.5 h-3.5" />
                 <span>New Blank Scene</span>
@@ -125,12 +130,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onLoadDemo();
                 }}
-                className="w-full px-3 py-2 text-left text-[#E4E4E7] hover:bg-[#3B82F6] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
               >
                 <Layers className="w-3.5 h-3.5" />
                 <span>Load Demo Rig (Fox)</span>
               </button>
-              <div className="h-px bg-[#3F3F46] my-1" />
+              <div className="h-px bg-[var(--border-subtle)] my-1" />
               <button
                 type="button"
                 role="menuitem"
@@ -138,7 +143,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   fileInputRef.current?.click();
                 }}
-                className="w-full px-3 py-2 text-left text-[#E4E4E7] hover:bg-[#3B82F6] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
                 <span>Open .toonse.json</span>
@@ -150,12 +155,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onSaveJson();
                 }}
-                className="w-full px-3 py-2 text-left text-[#E4E4E7] hover:bg-[#3B82F6] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>Save Project (.json)</span>
               </button>
-              <div className="h-px bg-[#3F3F46] my-1" />
+              <div className="h-px bg-[var(--border-subtle)] my-1" />
               <button
                 type="button"
                 role="menuitem"
@@ -163,7 +168,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onExportPng();
                 }}
-                className="w-full px-3 py-2 text-left text-[#E4E4E7] hover:bg-[#3B82F6] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
               >
                 <ImageIcon className="w-3.5 h-3.5" />
                 <span>Export Frame (PNG)</span>
@@ -175,7 +180,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onExportSpriteSheet();
                 }}
-                className="w-full px-3 py-2 text-left text-[#E4E4E7] hover:bg-[#3B82F6] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
               >
                 <Layers className="w-3.5 h-3.5" />
                 <span>Export Sprite Sheet</span>
@@ -187,7 +192,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onOpenExportStudio();
                 }}
-                className="w-full px-3 py-2 text-left text-[#60A5FA] font-medium hover:bg-[#3B82F6] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--accent)] font-medium hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Export Studio (GIF / ZIP / SVG / Video)</span>
@@ -199,12 +204,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onExportWebm();
                 }}
-                className="w-full px-3 py-2 text-left text-[#E4E4E7] hover:bg-[#3B82F6] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
               >
                 <Film className="w-3.5 h-3.5" />
                 <span>Quick Render Movie (.webm)</span>
               </button>
-              <div className="h-px bg-[#3F3F46] my-1" />
+              <div className="h-px bg-[var(--border-subtle)] my-1" />
               <button
                 type="button"
                 role="menuitem"
@@ -212,7 +217,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onOpenSceneSettings();
                 }}
-                className="w-full px-3 py-2 text-left text-[#E4E4E7] hover:bg-[#3B82F6] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
               >
                 <Settings2 className="w-3.5 h-3.5" />
                 <span>Scene Settings (FPS / Size)</span>
@@ -237,7 +242,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       {/* Zone 2: Harmony Workspace View Tabs */}
       <nav
         aria-label="Workspace Views"
-        className="flex items-center bg-[#1B1B1E] p-0.5 rounded-md border border-[#323238] min-w-0 overflow-x-auto"
+        className="flex items-center bg-[var(--bg-input)] p-0.5 rounded-md border border-[var(--border-strong)] min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {VIEWS.map((v) => {
           const active = workspaceView === v.id;
@@ -248,10 +253,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               onClick={() => onChangeView(v.id)}
               aria-label={v.label}
               aria-pressed={active}
-              className={`h-7 px-1.5 sm:px-2.5 rounded text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`h-7 px-2 sm:px-2.5 rounded text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                 active
-                  ? 'bg-[#3B82F6] text-white'
-                  : 'text-[#A1A1AA] hover:text-white hover:bg-[#2E2E32]'
+                  ? 'bg-[var(--accent)] text-white shadow-xs'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
               }`}
             >
               <span className="sm:hidden">{v.shortLabel}</span>
@@ -261,7 +266,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         })}
       </nav>
 
-      {/* Zone 3: Undo/Redo + Quick Play + Export CTA */}
+      {/* Zone 3: Undo/Redo + Theme Toggle + Play + Studio + Export CTA */}
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         <button
           type="button"
@@ -269,7 +274,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           disabled={!canUndo}
           aria-label="Undo"
           title="Undo (Ctrl+Z)"
-          className="w-7 h-8 sm:w-8 rounded flex items-center justify-center text-[#D4D4D8] hover:bg-[#35353B] disabled:opacity-35 transition-colors shrink-0"
+          className="w-7 h-8 sm:w-8 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 transition-colors shrink-0"
         >
           <Undo2 className="w-4 h-4" />
         </button>
@@ -279,9 +284,21 @@ export const TopBar: React.FC<TopBarProps> = ({
           disabled={!canRedo}
           aria-label="Redo"
           title="Redo (Ctrl+Y)"
-          className="w-7 h-8 sm:w-8 rounded flex items-center justify-center text-[#D4D4D8] hover:bg-[#35353B] disabled:opacity-35 transition-colors shrink-0"
+          className="w-7 h-8 sm:w-8 rounded flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 transition-colors shrink-0"
         >
           <Redo2 className="w-4 h-4" />
+        </button>
+
+        {/* Light / Dark Theme Toggle */}
+        <button
+          type="button"
+          data-testid="theme-toggle-btn"
+          onClick={onToggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
+          title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          className="w-8 h-8 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] flex items-center justify-center text-[var(--text-primary)] transition-colors shrink-0"
+        >
+          {theme === 'dark' ? <ThemeSunIcon /> : <ThemeMoonIcon />}
         </button>
 
         <button
@@ -292,7 +309,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           className={`h-8 px-2 sm:px-2.5 rounded flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
             isPlaying
               ? 'bg-[#DC2626] text-white'
-              : 'bg-[#2E2E32] hover:bg-[#3A3A40] text-[#E4E4E7] border border-[#3F3F46]'
+              : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)]'
           }`}
         >
           {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -308,11 +325,11 @@ export const TopBar: React.FC<TopBarProps> = ({
             title="Layers, Masks, Symbols, Perspective & Lip-Sync Panel"
             className={`h-8 px-2.5 rounded flex items-center gap-1.5 text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors border ${
               proStudioOpen
-                ? 'bg-[#3B82F6] border-[#60A5FA] text-white'
-                : 'bg-[#2E2E32] hover:bg-[#3A3A40] border-[#3F3F46] text-[#E4E4E7]'
+                ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border-[var(--border-strong)] text-[var(--text-primary)]'
             }`}
           >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-[#A1A1AA]" />
+            <SlidersHorizontal className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Studio</span>
           </button>
         )}
@@ -322,7 +339,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={onOpenExportStudio}
           disabled={exportProgress !== null}
           aria-label="Open Export Studio"
-          className="hidden sm:flex h-8 px-3 rounded bg-[#3B82F6] hover:bg-[#2563EB] text-white text-xs font-medium items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
+          className="hidden sm:flex h-8 px-3 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
         >
           <Download className="w-3.5 h-3.5" />
           <span>{exportProgress !== null ? `${exportProgress}%` : 'Export'}</span>

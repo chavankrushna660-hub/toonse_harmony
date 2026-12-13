@@ -4,11 +4,14 @@ import { createBlankScene } from './demoScene';
 import { applyAllDeformersToStrokePoints, interpolateDeformerKeyframes } from './deformers';
 import { evaluateWorldTransform, getStrokesBounds, solveBoneChain } from './math';
 import { DEFAULT_EASING, DEFAULT_TRANSFORM, StudioLayer, VectorStroke } from './types';
+import { hexToHsv, hsvToHex, normalizeHex, shadeHexColor } from './colorUtils';
 import {
+  buildClosedGapFillStrokes,
   computeDeterministic3DParticles,
   DEFAULT_3D_VFX,
   extractSelectedDrawingFor3DSpace,
   mergeLassoSelectedIntoSingleObject,
+  returnLayerToFlat2D,
 } from './vfxAndObjects';
 
 function makeRectStroke(id: string, x0: number, y0: number, x1: number, y1: number): VectorStroke {
@@ -181,3 +184,88 @@ test('computeDeterministic3DParticles generates deterministic animated VFX parti
   assert.deepEqual(f1a, f1b, 'particles must be deterministic for identical frame');
   assert.notDeepEqual(f1a, f10, 'particles must animate across frames');
 });
+
+test('colorUtils converts Hex <-> HSV accurately and shades colors cleanly', () => {
+  const original = '#3B82F6';
+  const hsv = hexToHsv(original);
+  const roundTripped = hsvToHex(hsv.h, hsv.s, hsv.v);
+  assert.ok(/^#[0-9A-F]{6}$/.test(roundTripped));
+  const origRgb = [
+    parseInt(original.slice(1, 3), 16),
+    parseInt(original.slice(3, 5), 16),
+    parseInt(original.slice(5, 7), 16),
+  ];
+  const rtRgb = [
+    parseInt(roundTripped.slice(1, 3), 16),
+    parseInt(roundTripped.slice(3, 5), 16),
+    parseInt(roundTripped.slice(5, 7), 16),
+  ];
+  assert.ok(Math.abs(origRgb[0] - rtRgb[0]) <= 3 && Math.abs(origRgb[1] - rtRgb[1]) <= 3 && Math.abs(origRgb[2] - rtRgb[2]) <= 3);
+  assert.equal(normalizeHex('f0a'), '#FF00AA');
+  assert.equal(normalizeHex('invalid', '#123456'), '#123456');
+
+  const darker = shadeHexColor('#808080', 0.5);
+  const lighter = shadeHexColor('#808080', 1.5);
+  assert.equal(darker, '#404040');
+  assert.equal(lighter, '#C0C0C0');
+});
+
+test('extractSelectedDrawingFor3DSpace refuses locked layers and returnLayerToFlat2D restores flat 2D state', () => {
+  const scene = createBlankScene();
+  const baseLayer = scene.layers.find((l) => l.type === 'drawing')!;
+  baseLayer.drawings['1'].art.line = [makeRectStroke('s1', 100, 100, 260, 260)];
+  baseLayer.locked = true;
+
+  const blocked = extractSelectedDrawingFor3DSpace(scene, baseLayer.id, 1, ['s1']);
+  assert.equal(blocked, null, 'locked layer must not be extracted or modified');
+
+  baseLayer.locked = false;
+  const extracted = extractSelectedDrawingFor3DSpace(scene, baseLayer.id, 1, ['s1'])!;
+  assert.ok(extracted);
+  const l3d = extracted.scene.layers.find((l) => l.id === extracted.targetLayerId)!;
+  assert.equal(l3d.in3DSpace, true);
+  assert.equal(l3d.enable3D, true);
+
+  // Tilt layer in 3D and then return it to flat 2D
+  l3d.keyframes[0].transform.rotateY = 38;
+  l3d.keyframes[0].transform.rotateX = -15;
+  l3d.keyframes[0].transform.z = -90;
+
+  const flatScene = returnLayerToFlat2D(extracted.scene, l3d.id);
+  const flatLayer = flatScene.layers.find((l) => l.id === l3d.id)!;
+  assert.equal(flatLayer.in3DSpace, false);
+  assert.equal(flatLayer.enable3D, false);
+  assert.equal(flatLayer.vfx3D?.enabled, false);
+  assert.equal(flatLayer.keyframes[0].transform.rotateX, 0);
+  assert.equal(flatLayer.keyframes[0].transform.rotateY, 0);
+  assert.equal(flatLayer.keyframes[0].transform.z, 0);
+});
+
+test('buildClosedGapFillStrokes fills both closed and near-closed vector loops cleanly', () => {
+  const closedRect = makeRectStroke('closed-1', 120, 120, 280, 280);
+  const nearClosedLoop: VectorStroke = {
+    id: 'gapped-loop',
+    kind: 'brush',
+    colorId: 'pot-ink',
+    points: [
+      { x: 400, y: 120, pressure: 1 },
+      { x: 540, y: 120, pressure: 1 },
+      { x: 540, y: 260, pressure: 1 },
+      { x: 400, y: 260, pressure: 1 },
+      { x: 404, y: 138, pressure: 1 }, // small 18px gap at closure
+    ],
+    closed: false,
+    size: 6,
+    minSizeRatio: 0.5,
+    opacity: 1,
+    texture: 'solid',
+    hardness: 1,
+  };
+
+  const fills = buildClosedGapFillStrokes([closedRect, nearClosedLoop], '#EF4444', 'pot-ink');
+  assert.equal(fills.length, 2, 'should build solid closed-gap fill strokes for both loops');
+  assert.equal(fills[0].kind, 'fill');
+  assert.equal(fills[0].customColor, '#EF4444');
+  assert.equal(fills[1].closed, true);
+});
+

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { AnimationScene } from '../engine/types';
+import { StudioColorButton, StudioSelect } from './StudioControls';
 
 interface SceneSettingsModalProps {
   scene: AnimationScene;
@@ -49,15 +50,15 @@ export const SceneSettingsModal: React.FC<SceneSettingsModalProps> = ({
     >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-md bg-[#2A2A2E] border border-[#42424A] rounded-xl shadow-2xl overflow-hidden"
+        className="w-full max-w-md bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-xl shadow-2xl overflow-hidden"
       >
-        <div className="px-4 py-3 bg-[#232326] border-b border-[#383840] flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white">Scene Settings</h2>
+        <div className="px-4 py-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-[var(--text-primary)]">Scene Settings</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close Scene Settings"
-            className="w-7 h-7 rounded hover:bg-[#383840] flex items-center justify-center text-[#A1A1AA]"
+            className="w-7 h-7 rounded hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -65,85 +66,86 @@ export const SceneSettingsModal: React.FC<SceneSettingsModalProps> = ({
 
         <div className="p-4 space-y-3 text-xs">
           <label className="block space-y-1">
-            <span className="text-[#D4D4D8]">Scene Name</span>
+            <span className="text-[var(--text-secondary)]">Scene Name</span>
             <input
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full h-9 px-2.5 rounded bg-[#1C1C1F] border border-[#3C3C44] text-white outline-none focus:border-[#3B82F6]"
+              className="w-full h-9 px-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-strong)] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
             />
           </label>
 
           <div className="grid grid-cols-2 gap-3">
             <label className="space-y-1">
-              <span className="text-[#D4D4D8]">Resolution Width</span>
+              <span className="text-[var(--text-secondary)]">Resolution Width</span>
               <input
                 type="number"
                 value={width}
                 onChange={(e) => setWidth(Number(e.target.value))}
-                className="w-full h-9 px-2.5 rounded bg-[#1C1C1F] border border-[#3C3C44] font-mono text-white outline-none focus:border-[#3B82F6]"
+                className="w-full h-9 px-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-strong)] font-mono text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               />
             </label>
             <label className="space-y-1">
-              <span className="text-[#D4D4D8]">Resolution Height</span>
+              <span className="text-[var(--text-secondary)]">Resolution Height</span>
               <input
                 type="number"
                 value={height}
                 onChange={(e) => setHeight(Number(e.target.value))}
-                className="w-full h-9 px-2.5 rounded bg-[#1C1C1F] border border-[#3C3C44] font-mono text-white outline-none focus:border-[#3B82F6]"
+                className="w-full h-9 px-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-strong)] font-mono text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               />
             </label>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <span className="text-[var(--text-secondary)]">Frame Rate (FPS)</span>
+              <StudioSelect
+                ariaLabel="Frame Rate"
+                value={String(fps)}
+                onChange={(v) => setFps(Number(v))}
+                options={[
+                  { value: '12', label: '12 fps (Animatic)' },
+                  { value: '24', label: '24 fps (Cinema)' },
+                  { value: '30', label: '30 fps (Broadcast)' },
+                  { value: '60', label: '60 fps (Fluid)' },
+                ]}
+              />
+            </div>
             <label className="space-y-1">
-              <span className="text-[#D4D4D8]">Frame Rate (FPS)</span>
-              <select
-                value={fps}
-                onChange={(e) => setFps(Number(e.target.value))}
-                className="w-full h-9 px-2 rounded bg-[#1C1C1F] border border-[#3C3C44] font-mono text-white"
-              >
-                <option value={12}>12 fps (Animatic / 2s)</option>
-                <option value={24}>24 fps (Cinema Harmony)</option>
-                <option value={30}>30 fps (Broadcast)</option>
-                <option value={60}>60 fps (Fluid)</option>
-              </select>
-            </label>
-            <label className="space-y-1">
-              <span className="text-[#D4D4D8]">Scene Length (Frames)</span>
+              <span className="text-[var(--text-secondary)]">Scene Length (Frames)</span>
               <input
                 type="number"
                 min={1}
                 max={360}
                 value={totalFrames}
                 onChange={(e) => setTotalFrames(Number(e.target.value))}
-                className="w-full h-9 px-2.5 rounded bg-[#1C1C1F] border border-[#3C3C44] font-mono text-white outline-none focus:border-[#3B82F6]"
+                className="w-full h-9 px-2.5 rounded bg-[var(--bg-input)] border border-[var(--border-strong)] font-mono text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               />
             </label>
           </div>
 
-          <label className="flex items-center justify-between pt-1">
-            <span className="text-[#D4D4D8]">Stage Paper Colour</span>
-            <input
-              type="color"
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-[var(--text-secondary)]">Stage Paper Colour</span>
+            <StudioColorButton
               value={backgroundColor}
-              onChange={(e) => setBackgroundColor(e.target.value)}
-              className="w-10 h-8 rounded bg-transparent border border-[#52525B] cursor-pointer"
+              onChange={setBackgroundColor}
+              ariaLabel="Stage Paper Colour"
+              align="right"
             />
-          </label>
+          </div>
         </div>
 
-        <div className="px-4 py-3 bg-[#232326] border-t border-[#383840] flex justify-end gap-2">
+        <div className="px-4 py-3 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="h-9 px-4 rounded bg-[#35353B] hover:bg-[#44444C] text-[#E4E4E7] text-xs font-medium"
+            className="h-9 px-4 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-xs font-medium"
           >
             Cancel
           </button>
           <button
             type="submit"
-            className="h-9 px-4 rounded bg-[#3B82F6] hover:bg-[#2563EB] text-white text-xs font-semibold"
+            className="h-9 px-4 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold"
           >
             Apply Settings
           </button>

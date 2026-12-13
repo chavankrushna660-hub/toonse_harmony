@@ -75,6 +75,7 @@ interface StageCanvasProps {
   toolConfig: ToolConfig;
   viewSettings: StageViewSettings;
   onionSkin: OnionSkinConfig;
+  theme?: 'dark' | 'light';
   selectedStrokeIds: string[];
   selectedBoneId: string | null;
   onSelectStrokes: (ids: string[]) => void;
@@ -226,6 +227,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
   toolConfig,
   viewSettings,
   onionSkin,
+  theme = 'dark',
   selectedStrokeIds,
   selectedBoneId,
   onSelectStrokes,
@@ -308,8 +310,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
   // Active drag operation state
   const dragOpRef = useRef<
     | null
-    | { kind: 'draw'; stroke: VectorStroke; lastPt: Point2D; lastTime: number }
-    | { kind: 'shape'; stroke: VectorStroke; start: Point2D }
+    | { kind: 'draw'; targetLayerId: string; stroke: VectorStroke; lastPt: Point2D; lastTime: number }
+    | { kind: 'shape'; targetLayerId: string; stroke: VectorStroke; start: Point2D }
     | { kind: 'erase'; lastPt: Point2D }
     | { kind: 'liquify'; lastPt: Point2D }
     | { kind: 'cutter'; pts: Point2D[] }
@@ -456,13 +458,14 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       gradientDraft,
       freeTransformPivotVisible: toolConfig.freeTransformPivotVisible !== false,
       onImageLoaded: () => setImgLoadTick((t) => t + 1),
-    });
+    }, theme);
   }, [
     scene,
     currentFrame,
     workspaceView,
     viewSettings,
     onionSkin,
+    theme,
     activeLayerId,
     toolConfig,
     selectedStrokeIds,
@@ -1243,7 +1246,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       if (toolConfig.boneMode === 'pose') {
         const candidates = [
           activeLayer,
-          ...scene.layers.filter((l) => l.id !== activeLayer.id && l.visible && l.bones.length > 0),
+          ...scene.layers.filter((l) => l.id !== activeLayer.id && l.visible && !l.locked && l.bones.length > 0),
         ];
         let bestHit: {
           layerId: string;
@@ -1735,7 +1738,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
         lineJoin: 'round',
       };
       setLiveStroke(stroke);
-      dragOpRef.current = { kind: 'shape', stroke, start: localPt };
+      dragOpRef.current = { kind: 'shape', targetLayerId: activeLayer.id, stroke, start: localPt };
       return;
     }
 
@@ -1769,6 +1772,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     setLiveStroke(newStroke);
     dragOpRef.current = {
       kind: 'draw',
+      targetLayerId: activeLayer.id,
       stroke: newStroke,
       lastPt: localPt,
       lastTime: performance.now(),
@@ -1777,7 +1781,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
 
   const applyEraserAt = (pt: Point2D) => {
     const activeLayer = getActiveLayer();
-    if (!activeLayer || activeLayer.type !== 'drawing') return;
+    if (!activeLayer || activeLayer.locked || activeLayer.type !== 'drawing') return;
     const radius = toolConfig.eraserSize * 0.5;
     onCommitDrawingMutation(activeLayer.id, currentFrame, (cell) => {
       const sub = toolConfig.activeSubLayer;
@@ -2559,7 +2563,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           scene.width * 0.5,
           scene.height * 0.5
         );
-        onCommitDrawingMutation(activeLayerId, currentFrame, (cell) => {
+        onCommitDrawingMutation(op.targetLayerId, currentFrame, (cell) => {
           const sub = toolConfig.activeSubLayer;
           return {
             ...cell,
@@ -2583,7 +2587,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
         scene.width * 0.5,
         scene.height * 0.5
       );
-      onCommitDrawingMutation(activeLayerId, currentFrame, (cell) => {
+      onCommitDrawingMutation(op.targetLayerId, currentFrame, (cell) => {
         const sub = toolConfig.activeSubLayer;
         return {
           ...cell,
@@ -2814,6 +2818,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
   };
 
   const handleDoubleClick = () => {
+    const activeLayerForDbl = getActiveLayer();
+    if (activeLayerForDbl?.locked) return;
     if (toolConfig.activeTool === 'polyline' && polylineRef.current.length >= 2) {
       const pts = [...polylineRef.current];
       const finalPoly: VectorStroke = {
@@ -2898,10 +2904,13 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     }
   };
 
+  const currentActiveLayer = getActiveLayer();
+  const isActiveLayerLocked = Boolean(currentActiveLayer?.locked);
+
   return (
     <div
       ref={containerRef}
-      className="relative flex-1 min-w-0 min-h-0 bg-[#3C3C42] overflow-hidden flex flex-col"
+      className="relative flex-1 min-w-0 min-h-0 bg-[var(--stage-backdrop)] overflow-hidden flex flex-col"
     >
       <canvas
         ref={canvasRef}
@@ -2914,21 +2923,33 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
         onPointerLeave={() => setCursorPos(null)}
         onDoubleClick={handleDoubleClick}
         onWheel={handleWheel}
-        className="toonse-canvas-surface w-full h-full block cursor-crosshair"
+        className={`toonse-canvas-surface w-full h-full block ${
+          isActiveLayerLocked ? 'cursor-not-allowed' : 'cursor-crosshair'
+        }`}
       />
+
+      {/* Locked Layer Notice */}
+      {isActiveLayerLocked && currentActiveLayer && (
+        <div
+          data-testid="stage-locked-layer-banner"
+          className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-lg bg-[var(--bg-panel)]/95 border border-[#F59E0B]/70 text-xs font-medium text-[#F59E0B] shadow-md pointer-events-none"
+        >
+          Layer &quot;{currentActiveLayer.name}&quot; is locked — unlock to select or edit
+        </div>
+      )}
 
       {/* Harmony On-Stage Master Controller 2D XY Pad Widget */}
       {scene.masterController?.enabled && (
         <div
           aria-label="Harmony Master Controller XY Rig Pad"
-          className="absolute top-3 left-3 z-20 bg-[#232327]/95 border border-[#42424A] rounded-lg p-2 shadow-xl w-[132px] select-none"
+          className="absolute top-3 left-3 z-20 bg-[var(--bg-panel)]/95 border border-[var(--border-strong)] rounded-lg p-2 shadow-xl w-[132px] select-none"
         >
-          <div className="flex items-center justify-between text-[10px] text-[#E4E4E7] mb-1.5">
+          <div className="flex items-center justify-between text-[10px] text-[var(--text-primary)] mb-1.5">
             <span className="font-semibold truncate">{scene.masterController.name}</span>
             <button
               type="button"
               onClick={() => onUpdateMasterController({ x: 0, y: 0 })}
-              className="text-[#60A5FA] hover:underline font-mono"
+              className="text-[var(--accent)] hover:underline font-mono"
             >
               0,0
             </button>
@@ -2953,10 +2974,10 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
               const ny = Math.max(-1, Math.min(1, ((e.clientY - rect.top) / rect.height) * 2 - 1));
               onUpdateMasterController({ x: Number(nx.toFixed(2)), y: Number(ny.toFixed(2)) });
             }}
-            className="relative w-full h-[96px] rounded bg-[#18181B] border border-[#3F3F46] cursor-grab active:cursor-grabbing touch-none"
+            className="relative w-full h-[96px] rounded bg-[var(--bg-input)] border border-[var(--border-strong)] cursor-grab active:cursor-grabbing touch-none"
           >
-            <div className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#3F3F46]" />
-            <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-[#3F3F46]" />
+            <div className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[var(--border-strong)]" />
+            <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-[var(--border-strong)]" />
             <div
               className="pointer-events-none absolute w-4 h-4 -ml-2 -mt-2 rounded-full bg-[#F59E0B] border-2 border-white shadow"
               style={{
@@ -2965,48 +2986,48 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
               }}
             />
           </div>
-          <div className="mt-1 flex justify-between text-[9px] font-mono text-[#A1A1AA]">
+          <div className="mt-1 flex justify-between text-[9px] font-mono text-[var(--text-muted)]">
             <span>X: {scene.masterController.x.toFixed(2)}</span>
             <span>Y: {scene.masterController.y.toFixed(2)}</span>
           </div>
         </div>
       )}
 
-      {/* Floating Quick Action Bar when Drawing / Lasso Selection is active */}
-      {(selectedStrokeIds.length > 0 || (activeSelectionPolygon && activeSelectionPolygon.length >= 3)) && (
-        <div
-          data-testid="stage-selection-action-bar"
-          className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 bg-[#1D1E24]/95 border border-[#3B3E4A] rounded-lg px-2 py-1 shadow-xl max-w-[calc(100%-24px)] overflow-x-auto"
-        >
-          {((activeSelectionPolygon && activeSelectionPolygon.length >= 3) ||
-            (!scene.layers.find((l) => l.id === activeLayerId)?.isUnifiedObject &&
-              selectedStrokeIds.length >= 2)) &&
-            onConvertLassoToSingleObject && (
+      {/* Floating Quick Action Bar when Drawing / Lasso Selection is active (hidden when layer is locked) */}
+      {!isActiveLayerLocked &&
+        (selectedStrokeIds.length > 0 || (activeSelectionPolygon && activeSelectionPolygon.length >= 3)) && (
+          <div
+            data-testid="stage-selection-action-bar"
+            className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 bg-[var(--bg-panel)]/95 border border-[var(--border-strong)] rounded-lg px-2 py-1 shadow-xl max-w-[calc(100%-24px)] overflow-x-auto"
+          >
+            {((activeSelectionPolygon && activeSelectionPolygon.length >= 3) ||
+              (!currentActiveLayer?.isUnifiedObject && selectedStrokeIds.length >= 2)) &&
+              onConvertLassoToSingleObject && (
+                <button
+                  type="button"
+                  data-testid="stage-convert-single-object-btn"
+                  onClick={onConvertLassoToSingleObject}
+                  className="h-7 px-2.5 rounded bg-[#16A34A] hover:bg-[#22C55E] text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
+                >
+                  Convert to 1 Single Object
+                </button>
+              )}
+            {onAddSelectedTo3DSpace && (
               <button
                 type="button"
-                data-testid="stage-convert-single-object-btn"
-                onClick={onConvertLassoToSingleObject}
-                className="h-7 px-2.5 rounded bg-[#16A34A] hover:bg-[#22C55E] text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
+                data-testid="stage-add-3d-btn"
+                onClick={onAddSelectedTo3DSpace}
+                className="h-7 px-2.5 rounded bg-[#0E7490] hover:bg-[#0891B2] text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
               >
-                Convert to 1 Single Object
+                Add to 3D Space
               </button>
             )}
-          {onAddSelectedTo3DSpace && (
-            <button
-              type="button"
-              data-testid="stage-add-3d-btn"
-              onClick={onAddSelectedTo3DSpace}
-              className="h-7 px-2.5 rounded bg-[#0E7490] hover:bg-[#0891B2] text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
-            >
-              Add to 3D Space
-            </button>
-          )}
-        </div>
-      )}
+          </div>
+        )}
 
       {/* Harmony 4-Sublayer Art Stack (O / L / C / U) pinned on right edge of stage */}
       <div
-        className="absolute right-2 top-1/2 -translate-y-1/2 flex flex-col gap-1 bg-[#262629]/95 border border-[#424247] rounded-md p-1 shadow-md z-10"
+        className="absolute right-2 top-1/2 -translate-y-1/2 flex flex-col gap-1 bg-[var(--bg-panel)]/95 border border-[var(--border-strong)] rounded-md p-1 shadow-md z-10"
         role="group"
         aria-label="Art Sub-layers"
       >
@@ -3021,21 +3042,21 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
               title={sub.label}
               className={`w-8 h-8 md:w-7 md:h-7 rounded text-xs font-mono font-semibold transition-colors flex items-center justify-center ${
                 isActive
-                  ? 'bg-[#3B82F6] text-white'
-                  : 'text-[#A1A1AA] hover:bg-[#3A3A40] hover:text-white'
+                  ? 'bg-[var(--accent)] text-white'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
               }`}
             >
               {sub.short}
             </button>
           );
         })}
-        <div className="h-px bg-[#3F3F46] my-0.5" />
+        <div className="h-px bg-[var(--border-subtle)] my-0.5" />
         <button
           type="button"
           onClick={onCreateColourArtFromLineArt}
           aria-label="Create Colour Art from Line Art"
           title="Create Colour Art from Line Art"
-          className="w-8 h-8 md:w-7 md:h-7 rounded text-[10px] font-mono font-semibold text-[#A1A1AA] hover:bg-[#3A3A40] hover:text-[#38BDF8] flex items-center justify-center transition-colors"
+          className="w-8 h-8 md:w-7 md:h-7 rounded text-[10px] font-mono font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent)] flex items-center justify-center transition-colors"
         >
           L→C
         </button>
@@ -3043,15 +3064,15 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
 
       {/* Bottom Compact Harmony Stage Status & View Controls Bar */}
       <div className="absolute bottom-2 left-2 right-12 flex items-center justify-between gap-2 pointer-events-none z-10">
-        <div className="pointer-events-auto flex items-center gap-1 bg-[#262629]/95 border border-[#424247] rounded-md px-1.5 py-1 overflow-x-auto max-w-full">
+        <div className="pointer-events-auto flex items-center gap-1 bg-[var(--bg-panel)]/95 border border-[var(--border-strong)] rounded-md px-1.5 py-1 overflow-x-auto max-w-full shadow-sm">
           <button
             type="button"
             onClick={fitStageToViewport}
             aria-label="Reset Stage View"
             title="Reset View (Fit Stage)"
-            className="h-7 px-2 rounded text-[11px] font-mono tabular-nums text-[#E4E4E7] hover:bg-[#3A3A40] flex items-center gap-1 whitespace-nowrap shrink-0"
+            className="h-7 px-2 rounded text-[11px] font-mono tabular-nums text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center gap-1 whitespace-nowrap shrink-0"
           >
-            <Maximize2 className="w-3.5 h-3.5 text-[#A1A1AA]" />
+            <Maximize2 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
             <span>{Math.round(viewSettings.zoom * 100)}%</span>
           </button>
 
@@ -3061,14 +3082,14 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
               onClick={() => onChangeViewSettings({ rotation: 0 })}
               aria-label="Reset Desk Rotation"
               title="Reset Rotation"
-              className="h-7 px-1.5 rounded text-[11px] font-mono tabular-nums text-[#F59E0B] hover:bg-[#3A3A40] flex items-center gap-1 whitespace-nowrap shrink-0"
+              className="h-7 px-1.5 rounded text-[11px] font-mono tabular-nums text-[#F59E0B] hover:bg-[var(--bg-hover)] flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <RotateCcw className="w-3 h-3" />
               <span>{Math.round(viewSettings.rotation)}°</span>
             </button>
           )}
 
-          <div className="w-px h-4 bg-[#3F3F46] mx-0.5 shrink-0" />
+          <div className="w-px h-4 bg-[var(--border-subtle)] mx-0.5 shrink-0" />
 
           <button
             type="button"
@@ -3078,8 +3099,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             title="Light Table (Dim other layers)"
             className={`h-7 px-2 rounded text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               viewSettings.lightTable
-                ? 'bg-[#3B82F6] text-white'
-                : 'text-[#A1A1AA] hover:bg-[#3A3A40] hover:text-white'
+                ? 'bg-[var(--accent)] text-white'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
             <Sun className="w-3.5 h-3.5" />
@@ -3094,8 +3115,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             title="12-Field Animation Chart"
             className={`h-7 px-2 rounded text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               viewSettings.showGrid
-                ? 'bg-[#3B82F6] text-white'
-                : 'text-[#A1A1AA] hover:bg-[#3A3A40] hover:text-white'
+                ? 'bg-[var(--accent)] text-white'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
             <Grid3X3 className="w-3.5 h-3.5" />
@@ -3110,8 +3131,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             title="Action & Title Safe Areas"
             className={`h-7 px-2 rounded text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               viewSettings.showSafeAreas
-                ? 'bg-[#3B82F6] text-white'
-                : 'text-[#A1A1AA] hover:bg-[#3A3A40] hover:text-white'
+                ? 'bg-[var(--accent)] text-white'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
             <Scan className="w-3.5 h-3.5" />
@@ -3126,8 +3147,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             title="Show Strokes & Gap Closers (K)"
             className={`h-7 px-2 rounded text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               viewSettings.showStrokes
-                ? 'bg-[#3B82F6] text-white'
-                : 'text-[#A1A1AA] hover:bg-[#3A3A40] hover:text-white'
+                ? 'bg-[var(--accent)] text-white'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
             <Eye className="w-3.5 h-3.5" />
@@ -3142,8 +3163,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             title="Camera Frame Mask"
             className={`h-7 px-2 rounded text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               viewSettings.cameraMask
-                ? 'bg-[#3B82F6] text-white'
-                : 'text-[#A1A1AA] hover:bg-[#3A3A40] hover:text-white'
+                ? 'bg-[var(--accent)] text-white'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
             <Layers className="w-3.5 h-3.5" />

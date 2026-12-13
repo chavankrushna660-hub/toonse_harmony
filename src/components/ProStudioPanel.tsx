@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Bookmark,
   Box,
+  Check,
   Copy,
   Crop,
   Eye,
@@ -11,12 +12,14 @@ import {
   ImagePlus,
   Layers,
   Link2,
+  Lock,
   Mic,
   Plus,
   RotateCcw,
   Scissors,
   SlidersHorizontal,
   Trash2,
+  Unlock,
   X,
 } from 'lucide-react';
 import {
@@ -29,6 +32,8 @@ import {
   ToolId,
 } from '../engine/types';
 import { getExposedDrawingId } from '../engine/math';
+import { StudioColorButton, StudioSlider, StudioToggle } from './StudioControls';
+import { EditPencilIcon } from './ToolIcons';
 
 export type ProStudioTab = 'tools' | 'layers' | 'symbols' | 'comps';
 
@@ -44,8 +49,9 @@ interface ProStudioPanelProps {
   onClose?: () => void;
   onChangeToolConfig: (patch: Partial<ToolConfig>) => void;
   onSelectTool: (tool: ToolId) => void;
-  // Layer Manager Actions (Add/Remove/Reorder/PNG/Clipping/Smart Object/Adjustments)
   onSelectLayer: (layerId: string) => void;
+  onRenameLayer?: (layerId: string, name: string) => void;
+  onToggleLayerLock?: (layerId: string) => void;
   onAddDrawingLayer: () => void;
   onImportPngLayer: (file: File) => void;
   onAddAdjustmentLayer: (kind: AdjustmentKind, fromSelection: boolean) => void;
@@ -57,7 +63,6 @@ interface ProStudioPanelProps {
   onToggleClippingMask: (layerId: string) => void;
   onToggleSmartObject: (layerId: string) => void;
   onAddEyeballClippingRig: () => void;
-  // Selection, Convert to Object, Separate (Ctrl+J), Masks, Perspective, IK, Crop
   onConvertSelectionToObject: () => void;
   onSeparateSelectionToLayer: (fillHole: boolean) => void;
   onApplySelectionAsLayerMask: () => void;
@@ -71,7 +76,6 @@ interface ProStudioPanelProps {
   onBakeSpringPhysics: (stiffness: number, damping: number) => void;
   onSetCropAspect: (ratio: '16:9' | '9:16' | '1:1' | '4:3' | 'full') => void;
   onApplyCrop: () => void;
-  // Symbols, Frame Picker, Auto Lip-Sync, 2.5D Turn & 360° Angles
   onSubstituteDrawing: (drawingId: string) => void;
   onDuplicateDrawing: () => void;
   onCreateBlankDrawing: () => void;
@@ -79,7 +83,6 @@ interface ProStudioPanelProps {
   onApply25DParallaxTurn: (turnAmount: number) => void;
   onAssignTurnaroundAngle: (angleSlot: string) => void;
   onJumpTurnaroundAngle: (angleSlot: string) => void;
-  // Layer Comps
   onSaveLayerComp: (name: string) => void;
   onApplyLayerComp: (comp: LayerCompPreset) => void;
   onDeleteLayerComp: (compId: string) => void;
@@ -106,6 +109,8 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
   onChangeToolConfig,
   onSelectTool,
   onSelectLayer,
+  onRenameLayer,
+  onToggleLayerLock,
   onAddDrawingLayer,
   onImportPngLayer,
   onAddAdjustmentLayer,
@@ -147,31 +152,41 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
   const [parallaxVal, setParallaxVal] = useState(0);
   const [springStiff, setSpringStiff] = useState(24);
   const [springDamp, setSpringDamp] = useState(78);
+  const [editingLayerId, setEditingLayerId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState('');
   const pngInputRef = useRef<HTMLInputElement | null>(null);
 
   const audioLayers = scene.layers.filter((l) => l.type === 'audio');
   const exposedId = activeLayer ? getExposedDrawingId(activeLayer, currentFrame) : null;
   const drawingIds = activeLayer ? Object.keys(activeLayer.drawings) : [];
 
+  const commitRename = (layerId: string) => {
+    const trimmed = draftName.trim();
+    if (trimmed && onRenameLayer) {
+      onRenameLayer(layerId, trimmed);
+    }
+    setEditingLayerId(null);
+  };
+
   return (
     <aside
       data-testid="toonse-pro-studio-panel"
       aria-label="Photoshop & Animate Pro Studio"
-      className="w-full md:w-[310px] h-full bg-[#242429] border-l border-[#161618] flex flex-col overflow-hidden select-none shrink-0"
+      className="w-full md:w-[310px] h-full bg-[var(--bg-panel)] border-l border-[var(--border-subtle)] flex flex-col overflow-hidden select-none shrink-0"
     >
       {/* Header */}
       {!hideHeader && (
-        <div className="h-9 px-3 bg-[#1E1E23] border-b border-[#141416] flex items-center justify-between shrink-0">
+        <div className="h-9 px-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-1.5">
-            <Layers className="w-3.5 h-3.5 text-[#38BDF8]" />
-            <span className="text-xs font-semibold text-white">Layers, Masks & Symbols</span>
+            <Layers className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span className="text-xs font-semibold text-[var(--text-primary)]">Layers, Masks &amp; Symbols</span>
           </div>
           {onClose && (
             <button
               type="button"
               onClick={onClose}
               aria-label="Close Pro Studio Panel"
-              className="w-6 h-6 rounded hover:bg-[#32323A] flex items-center justify-center text-[#A1A1AA] hover:text-white"
+              className="w-6 h-6 rounded hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -180,7 +195,11 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
       )}
 
       {/* 4 Clean Tabs */}
-      <div role="tablist" aria-label="Pro Studio Tabs" className="grid grid-cols-4 bg-[#1B1B20] border-b border-[#141416] shrink-0">
+      <div
+        role="tablist"
+        aria-label="Pro Studio Tabs"
+        className="grid grid-cols-4 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] shrink-0"
+      >
         {(
           [
             { id: 'tools', label: 'PS Tools' },
@@ -197,8 +216,8 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
             onClick={() => setTab(t.id)}
             className={`h-8 text-[11px] font-medium border-b-2 transition-colors ${
               tab === t.id
-                ? 'border-[#38BDF8] text-white bg-[#242429]'
-                : 'border-transparent text-[#A1A1AA] hover:text-white'
+                ? 'border-[var(--accent)] text-[var(--text-primary)] bg-[var(--bg-panel)]'
+                : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
             {t.label}
@@ -224,14 +243,13 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
         {/* ==================== TAB 1: PS & ANIMATE PRO TOOLS ==================== */}
         {tab === 'tools' && (
           <>
-            {/* Quick Convert to Object & Separate Parts Bar (Always handy!) */}
-            <div className="p-2.5 rounded-lg bg-[#1C1C21] border border-[#32323A] space-y-2">
+            <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-[#E4E4E7] flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
                   <Box className="w-3.5 h-3.5 text-[#A855F7]" />
-                  <span>Convert & Isolate Workflow</span>
+                  <span>Convert &amp; Isolate Workflow</span>
                 </span>
-                <span className="text-[10px] font-mono text-[#A1A1AA]">
+                <span className="text-[10px] font-mono text-[var(--text-muted)]">
                   {hasActiveSelection ? 'Mask Ready' : `${selectedStrokeCount} sel`}
                 </span>
               </div>
@@ -247,7 +265,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => onSeparateSelectionToLayer(false)}
-                  className="h-8 px-1.5 rounded bg-[#2E2E36] hover:bg-[#3B82F6] text-white text-[10.5px] font-medium flex items-center justify-center gap-1 whitespace-nowrap"
+                  className="h-8 px-1.5 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[var(--text-primary)] hover:text-white text-[10.5px] font-medium flex items-center justify-center gap-1 whitespace-nowrap"
                 >
                   <Scissors className="w-3.5 h-3.5 shrink-0" />
                   <span>Separate (Ctrl+J)</span>
@@ -256,49 +274,39 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
               <button
                 type="button"
                 onClick={() => onSeparateSelectionToLayer(true)}
-                className="w-full h-7 px-2 rounded bg-[#27272E] hover:bg-[#35353F] border border-[#3F3F46] text-[#D4D4D8] text-[11px]"
+                className="w-full h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[11px]"
               >
                 Separate + Content-Aware Fill Hole
               </button>
             </div>
 
-            {/* Active Tool Options */}
-            <div className="p-2.5 rounded-lg bg-[#1C1C21] border border-[#32323A] space-y-2.5">
+            <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2.5">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-[#38BDF8]">
+                <span className="text-[11px] font-semibold text-[var(--accent)]">
                   Active Tool: {toolConfig.activeTool}
                 </span>
               </div>
 
-              {/* Magic Wand / Color Range Options */}
               {toolConfig.activeTool === 'magicWand' && (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[#D4D4D8]">Tolerance (0–5 exact pixel)</span>
-                    <span className="font-mono text-white">{toolConfig.wandTolerance ?? 12}</span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Magic Wand Tolerance"
+                  <StudioSlider
+                    label="Tolerance (0–5 exact pixel)"
+                    ariaLabel="Magic Wand Tolerance"
                     min={0}
                     max={120}
                     value={toolConfig.wandTolerance ?? 12}
-                    onChange={(e) => onChangeToolConfig({ wandTolerance: Number(e.target.value) })}
-                    className="studio-slider w-full"
+                    onChange={(v) => onChangeToolConfig({ wandTolerance: v })}
                   />
                   <div className="flex items-center justify-between gap-2">
-                    <label className="flex items-center gap-1.5 text-[11px] text-[#E4E4E7] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={toolConfig.wandContiguous !== false}
-                        onChange={(e) => onChangeToolConfig({ wandContiguous: e.target.checked })}
-                      />
-                      <span>Contiguous (uncheck = Color Range)</span>
-                    </label>
+                    <StudioToggle
+                      checked={toolConfig.wandContiguous !== false}
+                      onChange={(c) => onChangeToolConfig({ wandContiguous: c })}
+                      label="Contiguous (off = Color Range)"
+                    />
                     <button
                       type="button"
                       onClick={() => onChangeToolConfig({ wandTolerance: 4 })}
-                      className="px-1.5 py-0.5 rounded bg-[#2E2E36] text-[10px] text-[#38BDF8]"
+                      className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[10px] text-[var(--accent)] shrink-0"
                     >
                       Exact (4)
                     </button>
@@ -322,14 +330,15 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                 </div>
               )}
 
-              {/* Select & Mask Controls (Lasso / Object Select / Magic Wand / Pen) */}
               {(toolConfig.activeTool === 'polyLasso' ||
                 toolConfig.activeTool === 'objectSelect' ||
                 toolConfig.activeTool === 'magicWand' ||
                 toolConfig.activeTool === 'penBezier' ||
                 hasActiveSelection) && (
-                <div className="space-y-2 pt-1 border-t border-[#2E2E36]">
-                  <div className="text-[11px] font-semibold text-[#D4D4D8]">Select & Mask Edge Refine</div>
+                <div className="space-y-2 pt-1 border-t border-[var(--border-subtle)]">
+                  <div className="text-[11px] font-semibold text-[var(--text-primary)]">
+                    Select &amp; Mask Edge Refine
+                  </div>
                   {toolConfig.activeTool === 'polyLasso' && (
                     <div className="grid grid-cols-2 gap-1">
                       {(['polygonal', 'freehand'] as const).map((m) => (
@@ -339,8 +348,8 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                           onClick={() => onChangeToolConfig({ polyLassoMode: m })}
                           className={`h-7 rounded text-[11px] capitalize ${
                             (toolConfig.polyLassoMode ?? 'polygonal') === m
-                              ? 'bg-[#3B82F6] text-white'
-                              : 'bg-[#2B2B32] text-[#A1A1AA]'
+                              ? 'bg-[var(--accent)] text-white'
+                              : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                           }`}
                         >
                           {m} Lasso
@@ -348,44 +357,36 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                       ))}
                     </div>
                   )}
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[#A1A1AA]">Feather Edge</span>
-                    <span className="font-mono">{toolConfig.selectFeather ?? 0}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Selection Feather Radius"
+                  <StudioSlider
+                    label="Feather Edge"
+                    ariaLabel="Selection Feather Radius"
                     min={0}
                     max={20}
                     value={toolConfig.selectFeather ?? 0}
-                    onChange={(e) => onChangeToolConfig({ selectFeather: Number(e.target.value) })}
-                    className="studio-slider w-full"
+                    formatValue={(v) => `${v}px`}
+                    onChange={(v) => onChangeToolConfig({ selectFeather: v })}
                   />
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[#A1A1AA]">Shift Edge (Expand/Contract)</span>
-                    <span className="font-mono">{toolConfig.selectShiftEdge ?? 0}px</span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Selection Shift Edge"
+                  <StudioSlider
+                    label="Shift Edge (Expand/Contract)"
+                    ariaLabel="Selection Shift Edge"
                     min={-8}
                     max={8}
                     value={toolConfig.selectShiftEdge ?? 0}
-                    onChange={(e) => onChangeToolConfig({ selectShiftEdge: Number(e.target.value) })}
-                    className="studio-slider w-full"
+                    formatValue={(v) => `${v}px`}
+                    onChange={(v) => onChangeToolConfig({ selectShiftEdge: v })}
                   />
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       type="button"
                       onClick={onApplySelectionAsLayerMask}
-                      className="h-7 rounded bg-[#2E2E36] hover:bg-[#3B82F6] text-white text-[10px]"
+                      className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[var(--text-primary)] hover:text-white text-[10px]"
                     >
                       Save as Layer Mask
                     </button>
                     <button
                       type="button"
                       onClick={onClearSelection}
-                      className="h-7 rounded bg-[#27272E] hover:bg-[#DC2626] text-[#D4D4D8] hover:text-white text-[10px]"
+                      className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[#DC2626] text-[var(--text-secondary)] hover:text-white text-[10px]"
                     >
                       Deselect (Ctrl+D)
                     </button>
@@ -393,27 +394,22 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                 </div>
               )}
 
-              {/* Free Transform (Ctrl+T) with Custom Pivot */}
               {toolConfig.activeTool === 'freeTransform' && (
                 <div className="space-y-2">
-                  <p className="text-[11px] text-[#A1A1AA] leading-snug">
-                    Drag the yellow crosshair onto any joint (elbow, neck, knee) and drag the top circle to rotate cleanly with zero pixel distortion.
+                  <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+                    Drag the yellow crosshair onto any joint (elbow, neck, knee) and drag the top circle to rotate cleanly.
                   </p>
-                  <label className="flex items-center gap-2 text-[11px] text-[#E4E4E7] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={toolConfig.freeTransformPivotVisible !== false}
-                      onChange={(e) => onChangeToolConfig({ freeTransformPivotVisible: e.target.checked })}
-                    />
-                    <span>Show Reference Pivot Crosshair</span>
-                  </label>
+                  <StudioToggle
+                    checked={toolConfig.freeTransformPivotVisible !== false}
+                    onChange={(c) => onChangeToolConfig({ freeTransformPivotVisible: c })}
+                    label="Show Reference Pivot Crosshair"
+                  />
                 </div>
               )}
 
-              {/* Perspective Warp (4-Corner Homography) */}
               {toolConfig.activeTool === 'perspectiveWarp' && (
                 <div className="space-y-2">
-                  <p className="text-[11px] text-[#A1A1AA] leading-snug">
+                  <p className="text-[11px] text-[var(--text-muted)] leading-snug">
                     Drag any of the 4 magenta corners to apply real 3D projective homography perspective to vectors or PNG layers.
                   </p>
                   <div className="grid grid-cols-3 gap-1">
@@ -427,14 +423,14 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     <button
                       type="button"
                       onClick={onResetPerspectiveWarp}
-                      className="h-7 rounded bg-[#2E2E36] text-[#E4E4E7] text-[10px]"
+                      className="h-7 rounded bg-[var(--bg-elevated)] text-[var(--text-primary)] text-[10px]"
                     >
                       Reset
                     </button>
                     <button
                       type="button"
                       onClick={onRemovePerspectiveWarp}
-                      className="h-7 rounded bg-[#3F1D1D] text-[#FCA5A5] text-[10px]"
+                      className="h-7 rounded bg-[#DC2626]/20 text-[#EF4444] text-[10px]"
                     >
                       Remove
                     </button>
@@ -442,25 +438,28 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                 </div>
               )}
 
-              {/* IK Bone Chain + Spring Physics Baker */}
               {toolConfig.activeTool === 'ikBone' && (
                 <div className="space-y-2">
-                  <p className="text-[11px] text-[#A1A1AA] leading-snug">
-                    Drag any blue IK tip ring on a rigged bone chain (like Fox_Tail_Rig) to bend the entire limb via FABRIK IK.
+                  <p className="text-[11px] text-[var(--text-muted)] leading-snug">
+                    Drag any blue IK tip ring on a rigged bone chain to bend the entire limb via FABRIK IK.
                   </p>
-                  <div className="pt-1 border-t border-[#2E2E36] space-y-1.5">
+                  <div className="pt-1 border-t border-[var(--border-subtle)] space-y-2">
                     <div className="text-[11px] font-medium text-[#F59E0B]">Follow-Through Spring Baker</div>
-                    <div className="flex justify-between text-[10px] text-[#A1A1AA]">
-                      <span>Stiffness: {springStiff}%</span>
-                      <span>Damping: {springDamp}%</span>
-                    </div>
-                    <input
-                      type="range"
+                    <StudioSlider
+                      label="Stiffness"
                       min={10}
                       max={55}
                       value={springStiff}
-                      onChange={(e) => setSpringStiff(Number(e.target.value))}
-                      className="studio-slider w-full"
+                      formatValue={(v) => `${v}%`}
+                      onChange={setSpringStiff}
+                    />
+                    <StudioSlider
+                      label="Damping"
+                      min={30}
+                      max={95}
+                      value={springDamp}
+                      formatValue={(v) => `${v}%`}
+                      onChange={setSpringDamp}
                     />
                     <button
                       type="button"
@@ -473,7 +472,6 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                 </div>
               )}
 
-              {/* Spot Healing / Remove / Patch Tool */}
               {toolConfig.activeTool === 'spotHeal' && (
                 <div className="space-y-2">
                   <div className="grid grid-cols-3 gap-1">
@@ -491,129 +489,97 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                         className={`h-7 rounded text-[10px] font-medium ${
                           (toolConfig.healMode ?? 'remove') === m.id
                             ? 'bg-[#F59E0B] text-[#18181B]'
-                            : 'bg-[#2B2B32] text-[#D4D4D8]'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                         }`}
                       >
                         {m.label}
                       </button>
                     ))}
                   </div>
-                  <div className="flex justify-between text-[11px]">
-                    <span className="text-[#A1A1AA]">Brush Size</span>
-                    <span className="font-mono">{toolConfig.healSize ?? 28}px</span>
-                  </div>
-                  <input
-                    type="range"
+                  <StudioSlider
+                    label="Brush Size"
                     min={8}
                     max={110}
                     value={toolConfig.healSize ?? 28}
-                    onChange={(e) => onChangeToolConfig({ healSize: Number(e.target.value) })}
-                    className="studio-slider w-full"
+                    formatValue={(v) => `${v}px`}
+                    onChange={(v) => onChangeToolConfig({ healSize: v })}
                   />
                 </div>
               )}
 
-              {/* Smudge Tool */}
               {toolConfig.activeTool === 'smudge' && (
                 <div className="space-y-2">
-                  <div className="flex justify-between text-[11px]">
-                    <span className="text-[#A1A1AA]">Smudge Radius</span>
-                    <span className="font-mono">{toolConfig.smudgeSize ?? 26}px</span>
-                  </div>
-                  <input
-                    type="range"
+                  <StudioSlider
+                    label="Smudge Radius"
                     min={6}
                     max={90}
                     value={toolConfig.smudgeSize ?? 26}
-                    onChange={(e) => onChangeToolConfig({ smudgeSize: Number(e.target.value) })}
-                    className="studio-slider w-full"
+                    formatValue={(v) => `${v}px`}
+                    onChange={(v) => onChangeToolConfig({ smudgeSize: v })}
                   />
-                  <div className="flex justify-between text-[11px]">
-                    <span className="text-[#A1A1AA]">Strength</span>
-                    <span className="font-mono">{Math.round((toolConfig.smudgeStrength ?? 0.65) * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
+                  <StudioSlider
+                    label="Strength"
                     min={10}
                     max={95}
                     value={Math.round((toolConfig.smudgeStrength ?? 0.65) * 100)}
-                    onChange={(e) => onChangeToolConfig({ smudgeStrength: Number(e.target.value) / 100 })}
-                    className="studio-slider w-full"
+                    formatValue={(v) => `${v}%`}
+                    onChange={(v) => onChangeToolConfig({ smudgeStrength: v / 100 })}
                   />
                 </div>
               )}
 
-              {/* Clone Stamp Tool */}
               {toolConfig.activeTool === 'cloneStamp' && (
                 <div className="space-y-2">
-                  <p className="text-[11px] text-[#A1A1AA]">
-                    Alt+Click (or tap canvas when no source is set) to place the green sample crosshair, then paint to clone exact pixels.
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Alt+Click (or tap canvas when no source is set) to place the green sample crosshair, then paint to clone pixels.
                   </p>
-                  <div className="flex justify-between text-[11px]">
-                    <span className="text-[#A1A1AA]">Stamp Size</span>
-                    <span className="font-mono">{toolConfig.cloneSize ?? 26}px</span>
-                  </div>
-                  <input
-                    type="range"
+                  <StudioSlider
+                    label="Stamp Size"
                     min={6}
                     max={90}
                     value={toolConfig.cloneSize ?? 26}
-                    onChange={(e) => onChangeToolConfig({ cloneSize: Number(e.target.value) })}
-                    className="studio-slider w-full"
+                    formatValue={(v) => `${v}px`}
+                    onChange={(v) => onChangeToolConfig({ cloneSize: v })}
                   />
                   <button
                     type="button"
                     onClick={() => onChangeToolConfig({ cloneSource: null })}
-                    className="w-full h-7 rounded bg-[#2E2E36] hover:bg-[#22C55E] hover:text-[#18181B] text-[11px] font-medium"
+                    className="w-full h-7 rounded bg-[var(--bg-elevated)] hover:bg-[#22C55E] hover:text-[#18181B] text-[var(--text-primary)] text-[11px] font-medium"
                   >
                     Re-Pick Sample Point (Next Tap)
                   </button>
                 </div>
               )}
 
-              {/* Mixer Brush Tool */}
               {toolConfig.activeTool === 'mixerBrush' && (
                 <div className="space-y-2">
-                  <div className="flex justify-between text-[11px]">
-                    <span className="text-[#A1A1AA]">Brush Size</span>
-                    <span className="font-mono">{toolConfig.mixerSize ?? 26}px</span>
-                  </div>
-                  <input
-                    type="range"
+                  <StudioSlider
+                    label="Brush Size"
                     min={6}
                     max={90}
                     value={toolConfig.mixerSize ?? 26}
-                    onChange={(e) => onChangeToolConfig({ mixerSize: Number(e.target.value) })}
-                    className="studio-slider w-full"
+                    formatValue={(v) => `${v}px`}
+                    onChange={(v) => onChangeToolConfig({ mixerSize: v })}
                   />
-                  <div className="flex justify-between text-[11px]">
-                    <span className="text-[#A1A1AA]">Wetness (Canvas Pickup)</span>
-                    <span className="font-mono">{Math.round((toolConfig.mixerWetness ?? 0.65) * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
+                  <StudioSlider
+                    label="Wetness (Canvas Pickup)"
                     min={0}
                     max={100}
                     value={Math.round((toolConfig.mixerWetness ?? 0.65) * 100)}
-                    onChange={(e) => onChangeToolConfig({ mixerWetness: Number(e.target.value) / 100 })}
-                    className="studio-slider w-full"
+                    formatValue={(v) => `${v}%`}
+                    onChange={(v) => onChangeToolConfig({ mixerWetness: v / 100 })}
                   />
-                  <div className="flex justify-between text-[11px]">
-                    <span className="text-[#A1A1AA]">Pigment Mix</span>
-                    <span className="font-mono">{Math.round((toolConfig.mixerMix ?? 0.5) * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
+                  <StudioSlider
+                    label="Pigment Mix"
                     min={0}
                     max={100}
                     value={Math.round((toolConfig.mixerMix ?? 0.5) * 100)}
-                    onChange={(e) => onChangeToolConfig({ mixerMix: Number(e.target.value) / 100 })}
-                    className="studio-slider w-full"
+                    formatValue={(v) => `${v}%`}
+                    onChange={(v) => onChangeToolConfig({ mixerMix: v / 100 })}
                   />
                 </div>
               )}
 
-              {/* Gradient Fill Tool */}
               {toolConfig.activeTool === 'gradientTool' && (
                 <div className="space-y-2">
                   <div className="grid grid-cols-2 gap-1">
@@ -624,33 +590,32 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                         onClick={() => onChangeToolConfig({ gradientType: g })}
                         className={`h-7 rounded text-[11px] capitalize ${
                           (toolConfig.gradientType ?? 'linear') === g
-                            ? 'bg-[#3B82F6] text-white'
-                            : 'bg-[#2B2B32] text-[#A1A1AA]'
+                            ? 'bg-[var(--accent)] text-white'
+                            : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                         }`}
                       >
                         {g} Gradient
                       </button>
                     ))}
                   </div>
-                  <label className="flex items-center justify-between text-[11px]">
-                    <span className="text-[#A1A1AA]">End Gradient Color</span>
-                    <input
-                      type="color"
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[var(--text-secondary)]">End Gradient Color</span>
+                    <StudioColorButton
                       value={toolConfig.gradientEndColor ?? '#38BDF8'}
-                      onChange={(e) => onChangeToolConfig({ gradientEndColor: e.target.value })}
-                      className="w-8 h-6 rounded bg-transparent cursor-pointer"
+                      onChange={(hex) => onChangeToolConfig({ gradientEndColor: hex })}
+                      ariaLabel="End Gradient Color"
+                      align="right"
                     />
-                  </label>
-                  <p className="text-[10px] text-[#A1A1AA]">
+                  </div>
+                  <p className="text-[10px] text-[var(--text-muted)]">
                     Drag across the stage from start to end to fill with a smooth gradient.
                   </p>
                 </div>
               )}
 
-              {/* Liquify Freeze Mask Tool */}
               {toolConfig.activeTool === 'freezeMask' && (
                 <div className="space-y-2">
-                  <p className="text-[11px] text-[#A1A1AA]">
+                  <p className="text-[11px] text-[var(--text-muted)]">
                     Paint red Freeze Mask over nose/chin/eyes to lock them before using Liquify on lips or jaw.
                   </p>
                   <div className="grid grid-cols-2 gap-1">
@@ -658,7 +623,9 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                       type="button"
                       onClick={() => onChangeToolConfig({ freezeEraseMode: false })}
                       className={`h-7 rounded text-[11px] ${
-                        !toolConfig.freezeEraseMode ? 'bg-[#EF4444] text-white' : 'bg-[#2B2B32] text-[#A1A1AA]'
+                        !toolConfig.freezeEraseMode
+                          ? 'bg-[#EF4444] text-white'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                       }`}
                     >
                       Freeze Paint
@@ -667,34 +634,35 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                       type="button"
                       onClick={() => onChangeToolConfig({ freezeEraseMode: true })}
                       className={`h-7 rounded text-[11px] ${
-                        toolConfig.freezeEraseMode ? 'bg-[#38BDF8] text-[#18181B]' : 'bg-[#2B2B32] text-[#A1A1AA]'
+                        toolConfig.freezeEraseMode
+                          ? 'bg-[#38BDF8] text-[#18181B]'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                       }`}
                     >
                       Thaw Erase
                     </button>
                   </div>
-                  <input
-                    type="range"
+                  <StudioSlider
+                    label="Mask Brush Size"
                     min={10}
                     max={100}
                     value={toolConfig.freezeBrushSize ?? 32}
-                    onChange={(e) => onChangeToolConfig({ freezeBrushSize: Number(e.target.value) })}
-                    className="studio-slider w-full"
+                    formatValue={(v) => `${v}px`}
+                    onChange={(v) => onChangeToolConfig({ freezeBrushSize: v })}
                   />
                   <button
                     type="button"
                     onClick={onClearFreezeMask}
-                    className="w-full h-7 rounded bg-[#2E2E36] text-[#FCA5A5] text-[11px]"
+                    className="w-full h-7 rounded bg-[#DC2626]/20 text-[#EF4444] text-[11px]"
                   >
                     Clear Freeze Mask
                   </button>
                 </div>
               )}
 
-              {/* Crop & Artboard Tool */}
               {toolConfig.activeTool === 'cropTool' && (
                 <div className="space-y-2">
-                  <div className="text-[11px] text-[#A1A1AA]">
+                  <div className="text-[11px] text-[var(--text-muted)]">
                     Drag on stage to set crop bounds, or pick an Artboard ratio:
                   </div>
                   <div className="grid grid-cols-4 gap-1">
@@ -703,14 +671,14 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                         key={r}
                         type="button"
                         onClick={() => onSetCropAspect(r)}
-                        className="h-7 rounded bg-[#2B2B32] hover:bg-[#3B82F6] text-[10px] text-white font-mono"
+                        className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[10px] text-[var(--text-primary)] hover:text-white font-mono"
                       >
                         {r}
                       </button>
                     ))}
                   </div>
                   {cropBox && (
-                    <div className="text-[10px] font-mono text-[#38BDF8]">
+                    <div className="text-[10px] font-mono text-[var(--accent)]">
                       Crop: {Math.round(cropBox.width)} × {Math.round(cropBox.height)} px
                     </div>
                   )}
@@ -726,7 +694,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onSetCropAspect('full')}
-                      className="h-7 rounded bg-[#2E2E36] text-[#D4D4D8] text-[11px] flex items-center justify-center gap-1"
+                      className="h-7 rounded bg-[var(--bg-elevated)] text-[var(--text-primary)] text-[11px] flex items-center justify-center gap-1"
                     >
                       <RotateCcw className="w-3 h-3" />
                       <span>Reset</span>
@@ -735,7 +703,6 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                 </div>
               )}
 
-              {/* Helpful quick launcher when a Harmony classic tool is active */}
               {![
                 'magicWand',
                 'polyLasso',
@@ -769,7 +736,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => onSelectTool(item.id)}
-                      className="h-7 px-2 rounded bg-[#2B2B32] hover:bg-[#3B82F6] text-[10px] text-[#E4E4E7] hover:text-white text-left truncate"
+                      className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[10px] text-[var(--text-primary)] hover:text-white text-left truncate"
                     >
                       {item.label}
                     </button>
@@ -783,12 +750,11 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
         {/* ==================== TAB 2: PHOTOSHOP LAYERS+ MANAGER ==================== */}
         {tab === 'layers' && (
           <>
-            {/* Add Layers Toolbar */}
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
                 onClick={onAddDrawingLayer}
-                className="h-8 px-2 rounded bg-[#2E2E36] hover:bg-[#3B82F6] text-white text-[11px] font-medium flex items-center justify-center gap-1"
+                className="h-8 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[var(--text-primary)] hover:text-white text-[11px] font-medium flex items-center justify-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Layer</span>
@@ -804,7 +770,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
               <button
                 type="button"
                 onClick={() => onAddAdjustmentLayer('hueSat', hasActiveSelection)}
-                className="h-7 px-2 rounded bg-[#27272E] hover:bg-[#38BDF8] hover:text-[#18181B] border border-[#3F3F46] text-[#E4E4E7] text-[10px] flex items-center justify-center gap-1"
+                className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:text-white text-[10px] flex items-center justify-center gap-1"
               >
                 <SlidersHorizontal className="w-3 h-3" />
                 <span>+ Hue/Sat Adj</span>
@@ -812,79 +778,136 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
               <button
                 type="button"
                 onClick={() => onAddAdjustmentLayer('solidColor', hasActiveSelection)}
-                className="h-7 px-2 rounded bg-[#27272E] hover:bg-[#EC4899] border border-[#3F3F46] text-[#E4E4E7] text-[10px] flex items-center justify-center gap-1"
+                className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[#EC4899] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:text-white text-[10px] flex items-center justify-center gap-1"
               >
                 <Layers className="w-3 h-3" />
                 <span>+ Solid Recolor</span>
               </button>
             </div>
 
-            {/* 1-Click Automatic Clipping Mask Eyeball Rig Demo */}
             <button
               type="button"
               onClick={onAddEyeballClippingRig}
-              className="w-full h-8 px-2.5 rounded bg-[#1E293B] hover:bg-[#334155] border border-[#38BDF8]/40 text-[#7DD3FC] text-[11px] font-medium flex items-center justify-center gap-1.5"
+              className="w-full h-8 px-2.5 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--accent)]/40 text-[var(--accent)] text-[11px] font-medium flex items-center justify-center gap-1.5"
             >
               <Link2 className="w-3.5 h-3.5" />
               <span>+ Auto Clipping-Mask Eyeball Rig</span>
             </button>
 
-            {/* Full Layer Stack with Clipping Mask, Smart Object, Reorder, Duplicate, Remove */}
             <div className="space-y-1">
               {scene.layers.map((layer, idx) => {
                 const isSel = activeLayer?.id === layer.id;
+                const isEditing = editingLayerId === layer.id;
                 return (
                   <div
                     key={layer.id}
                     className={`rounded-md border p-1.5 transition-colors ${
-                      isSel ? 'bg-[#2B3448] border-[#3B82F6]' : 'bg-[#1D1D22] border-[#2E2E36]'
+                      isSel
+                        ? 'bg-[var(--accent)]/15 border-[var(--accent)]'
+                        : 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => onToggleLayerVisible(layer.id)}
                         aria-label={`Toggle visibility ${layer.name}`}
-                        className="w-5 h-5 rounded hover:bg-[#353540] flex items-center justify-center text-[#A1A1AA]"
+                        className="w-5 h-5 rounded hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-muted)]"
                       >
                         {layer.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5 opacity-40" />}
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => onSelectLayer(layer.id)}
-                        className="flex-1 min-w-0 text-left flex items-center gap-1"
-                      >
-                        {layer.clippedToLayerId && (
-                          <span className="text-[#38BDF8] font-mono text-[10px]" title="Clipped to layer below">
-                            ↳
+                      {isEditing ? (
+                        <div className="flex-1 min-w-0 flex items-center gap-1">
+                          <input
+                            type="text"
+                            autoFocus
+                            value={draftName}
+                            onChange={(e) => setDraftName(e.target.value)}
+                            onBlur={() => commitRename(layer.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') commitRename(layer.id);
+                              if (e.key === 'Escape') setEditingLayerId(null);
+                            }}
+                            className="flex-1 min-w-0 h-6 px-1.5 rounded bg-[var(--bg-input)] border border-[var(--accent)] text-[11px] text-[var(--text-primary)] outline-none"
+                          />
+                          <button
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              commitRename(layer.id);
+                            }}
+                            aria-label="Confirm layer rename"
+                            className="w-5 h-5 rounded bg-[var(--accent)] text-white flex items-center justify-center shrink-0"
+                          >
+                            <Check className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onSelectLayer(layer.id)}
+                          className="flex-1 min-w-0 text-left flex items-center gap-1"
+                        >
+                          {layer.clippedToLayerId && (
+                            <span className="text-[var(--accent)] font-mono text-[10px]" title="Clipped to layer below">
+                              ↳
+                            </span>
+                          )}
+                          <span className="text-[11px] font-medium text-[var(--text-primary)] truncate">
+                            {layer.name}
                           </span>
-                        )}
-                        <span className="text-[11px] font-medium text-white truncate">{layer.name}</span>
-                        {layer.isSmartObject && (
-                          <span className="px-1 rounded bg-[#7C3AED]/30 text-[#C4B5FD] text-[9px] shrink-0">
-                            OBJ
-                          </span>
-                        )}
-                        {layer.type === 'image' && (
-                          <span className="px-1 rounded bg-[#0284C7]/30 text-[#7DD3FC] text-[9px] shrink-0">
-                            PNG
-                          </span>
-                        )}
-                        {layer.type === 'adjustment' && (
-                          <span className="px-1 rounded bg-[#F59E0B]/25 text-[#FCD34D] text-[9px] shrink-0">
-                            ADJ
-                          </span>
-                        )}
-                      </button>
+                          {layer.isSmartObject && (
+                            <span className="px-1 rounded bg-[#7C3AED]/25 text-[#A855F7] text-[9px] shrink-0">
+                              OBJ
+                            </span>
+                          )}
+                          {layer.type === 'image' && (
+                            <span className="px-1 rounded bg-[#0284C7]/25 text-[#38BDF8] text-[9px] shrink-0">
+                              PNG
+                            </span>
+                          )}
+                          {layer.type === 'adjustment' && (
+                            <span className="px-1 rounded bg-[#F59E0B]/25 text-[#F59E0B] text-[9px] shrink-0">
+                              ADJ
+                            </span>
+                          )}
+                        </button>
+                      )}
 
                       <div className="flex items-center gap-0.5 shrink-0">
+                        {onRenameLayer && !isEditing && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingLayerId(layer.id);
+                              setDraftName(layer.name);
+                            }}
+                            aria-label={`Rename ${layer.name}`}
+                            title={`Rename ${layer.name}`}
+                            className="w-5 h-5 rounded hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent)]"
+                          >
+                            <EditPencilIcon className="w-3 h-3" />
+                          </button>
+                        )}
+                        {onToggleLayerLock && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleLayerLock(layer.id)}
+                            aria-label={`${layer.locked ? 'Unlock' : 'Lock'} ${layer.name}`}
+                            className={`w-5 h-5 rounded hover:bg-[var(--bg-hover)] flex items-center justify-center ${
+                              layer.locked ? 'text-[#F59E0B]' : 'text-[var(--text-muted)]'
+                            }`}
+                          >
+                            {layer.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onMoveLayerOrder(layer.id, 'up')}
                           disabled={idx === 0}
                           aria-label={`Move ${layer.name} up`}
-                          className="w-5 h-5 rounded hover:bg-[#3A3A44] flex items-center justify-center text-[#A1A1AA] disabled:opacity-25"
+                          className="w-5 h-5 rounded hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-muted)] disabled:opacity-25"
                         >
                           <ArrowUp className="w-3 h-3" />
                         </button>
@@ -893,7 +916,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                           onClick={() => onMoveLayerOrder(layer.id, 'down')}
                           disabled={idx === scene.layers.length - 1}
                           aria-label={`Move ${layer.name} down`}
-                          className="w-5 h-5 rounded hover:bg-[#3A3A44] flex items-center justify-center text-[#A1A1AA] disabled:opacity-25"
+                          className="w-5 h-5 rounded hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-muted)] disabled:opacity-25"
                         >
                           <ArrowDown className="w-3 h-3" />
                         </button>
@@ -902,7 +925,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                             type="button"
                             onClick={() => onDeleteLayer(layer.id)}
                             aria-label={`Remove ${layer.name}`}
-                            className="w-5 h-5 rounded hover:bg-[#7F1D1D] flex items-center justify-center text-[#A1A1AA] hover:text-white"
+                            className="w-5 h-5 rounded hover:bg-[#DC2626] flex items-center justify-center text-[var(--text-muted)] hover:text-white"
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
@@ -911,14 +934,14 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     </div>
 
                     {isSel && layer.type !== 'camera' && (
-                      <div className="mt-1.5 pt-1.5 border-t border-[#3F3F46]/60 flex flex-wrap gap-1">
+                      <div className="mt-1.5 pt-1.5 border-t border-[var(--border-subtle)] flex flex-wrap gap-1">
                         <button
                           type="button"
                           onClick={() => onToggleClippingMask(layer.id)}
                           className={`px-1.5 py-0.5 rounded text-[10px] ${
                             layer.clippedToLayerId
                               ? 'bg-[#0284C7] text-white'
-                              : 'bg-[#2B2B33] text-[#D4D4D8]'
+                              : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                           }`}
                         >
                           {layer.clippedToLayerId ? 'Unclip Mask' : 'Clip Below (Alt+G)'}
@@ -929,7 +952,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                           className={`px-1.5 py-0.5 rounded text-[10px] ${
                             layer.isSmartObject
                               ? 'bg-[#7C3AED] text-white'
-                              : 'bg-[#2B2B33] text-[#D4D4D8]'
+                              : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                           }`}
                         >
                           {layer.isSmartObject ? 'Smart Obj ON' : 'Make Smart Obj'}
@@ -937,7 +960,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => onDuplicateLayer(layer.id)}
-                          className="px-1.5 py-0.5 rounded bg-[#2B2B33] text-[#D4D4D8] text-[10px] flex items-center gap-0.5"
+                          className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-secondary)] text-[10px] flex items-center gap-0.5"
                         >
                           <Copy className="w-2.5 h-2.5" />
                           <span>Dup</span>
@@ -947,14 +970,14 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                             <button
                               type="button"
                               onClick={() => onInvertLayerMask(layer.id)}
-                              className="px-1.5 py-0.5 rounded bg-[#2B2B33] text-[#38BDF8] text-[10px]"
+                              className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--accent)] text-[10px]"
                             >
                               Invert Mask
                             </button>
                             <button
                               type="button"
                               onClick={() => onClearLayerMask(layer.id)}
-                              className="px-1.5 py-0.5 rounded bg-[#3F1D1D] text-[#FCA5A5] text-[10px]"
+                              className="px-1.5 py-0.5 rounded bg-[#DC2626]/20 text-[#EF4444] text-[10px]"
                             >
                               Drop Mask
                             </button>
@@ -967,80 +990,57 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
               })}
             </div>
 
-            {/* Live Non-Destructive Adjustment Layer Controls */}
             {activeLayer?.type === 'adjustment' && activeLayer.adjustment && (
-              <div className="p-2.5 rounded-lg bg-[#1C1C21] border border-[#F59E0B]/40 space-y-2">
-                <div className="text-[11px] font-semibold text-[#FCD34D]">
+              <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[#F59E0B]/40 space-y-2">
+                <div className="text-[11px] font-semibold text-[#F59E0B]">
                   Adjustment Layer ({activeLayer.adjustment.kind})
                 </div>
                 {activeLayer.adjustment.kind === 'hueSat' && (
                   <>
-                    <div className="flex justify-between text-[10px]">
-                      <span>Hue</span>
-                      <span className="font-mono">{activeLayer.adjustment.hue}°</span>
-                    </div>
-                    <input
-                      type="range"
+                    <StudioSlider
+                      label="Hue"
                       min={-180}
                       max={180}
                       value={activeLayer.adjustment.hue}
-                      onChange={(e) => onUpdateAdjustmentConfig(activeLayer.id, { hue: Number(e.target.value) })}
-                      className="studio-slider w-full"
+                      formatValue={(v) => `${v}°`}
+                      onChange={(v) => onUpdateAdjustmentConfig(activeLayer.id, { hue: v })}
                     />
-                    <div className="flex justify-between text-[10px]">
-                      <span>Saturation</span>
-                      <span className="font-mono">{activeLayer.adjustment.saturation}%</span>
-                    </div>
-                    <input
-                      type="range"
+                    <StudioSlider
+                      label="Saturation"
                       min={-100}
                       max={100}
                       value={activeLayer.adjustment.saturation}
-                      onChange={(e) =>
-                        onUpdateAdjustmentConfig(activeLayer.id, { saturation: Number(e.target.value) })
-                      }
-                      className="studio-slider w-full"
+                      formatValue={(v) => `${v}%`}
+                      onChange={(v) => onUpdateAdjustmentConfig(activeLayer.id, { saturation: v })}
                     />
-                    <div className="flex justify-between text-[10px]">
-                      <span>Lightness</span>
-                      <span className="font-mono">{activeLayer.adjustment.lightness}%</span>
-                    </div>
-                    <input
-                      type="range"
+                    <StudioSlider
+                      label="Lightness"
                       min={-80}
                       max={80}
                       value={activeLayer.adjustment.lightness}
-                      onChange={(e) =>
-                        onUpdateAdjustmentConfig(activeLayer.id, { lightness: Number(e.target.value) })
-                      }
-                      className="studio-slider w-full"
+                      formatValue={(v) => `${v}%`}
+                      onChange={(v) => onUpdateAdjustmentConfig(activeLayer.id, { lightness: v })}
                     />
                   </>
                 )}
                 {activeLayer.adjustment.kind === 'solidColor' && (
-                  <label className="flex items-center justify-between text-[11px]">
-                    <span>Recolor Swatch</span>
-                    <input
-                      type="color"
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[var(--text-secondary)]">Recolor Swatch</span>
+                    <StudioColorButton
                       value={activeLayer.adjustment.solidColor}
-                      onChange={(e) => onUpdateAdjustmentConfig(activeLayer.id, { solidColor: e.target.value })}
-                      className="w-10 h-7 rounded bg-transparent cursor-pointer"
+                      onChange={(hex) => onUpdateAdjustmentConfig(activeLayer.id, { solidColor: hex })}
+                      ariaLabel="Recolor Swatch"
+                      align="right"
                     />
-                  </label>
+                  </div>
                 )}
-                <div className="flex justify-between text-[10px]">
-                  <span>Strength / Opacity</span>
-                  <span className="font-mono">{Math.round(activeLayer.adjustment.opacity * 100)}%</span>
-                </div>
-                <input
-                  type="range"
+                <StudioSlider
+                  label="Strength / Opacity"
                   min={0}
                   max={100}
                   value={Math.round(activeLayer.adjustment.opacity * 100)}
-                  onChange={(e) =>
-                    onUpdateAdjustmentConfig(activeLayer.id, { opacity: Number(e.target.value) / 100 })
-                  }
-                  className="studio-slider w-full"
+                  formatValue={(v) => `${v}%`}
+                  onChange={(v) => onUpdateAdjustmentConfig(activeLayer.id, { opacity: v / 100 })}
                 />
               </div>
             )}
@@ -1050,14 +1050,13 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
         {/* ==================== TAB 3: SYMBOLS, FRAME PICKER, AUTO LIP-SYNC & 2.5D/360° ==================== */}
         {tab === 'symbols' && (
           <>
-            {/* Graphic Symbol Frame Picker (Animate F8) */}
-            <div className="p-2.5 rounded-lg bg-[#1C1C21] border border-[#32323A] space-y-2">
+            <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-white flex items-center gap-1.5">
-                  <Layers className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <span className="text-[11px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-[var(--accent)]" />
                   <span>Graphic Symbol Frame Picker</span>
                 </span>
-                <span className="text-[10px] font-mono text-[#A1A1AA]">F{currentFrame}</span>
+                <span className="text-[10px] font-mono text-[var(--text-muted)]">F{currentFrame}</span>
               </div>
               {activeLayer?.type === 'drawing' ? (
                 <>
@@ -1069,8 +1068,8 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                         onClick={() => onSubstituteDrawing(id)}
                         className={`h-9 rounded border text-[11px] font-mono font-semibold ${
                           exposedId === id
-                            ? 'bg-[#3B82F6] border-[#60A5FA] text-white'
-                            : 'bg-[#25252C] border-[#383842] text-[#D4D4D8] hover:border-[#60A5FA]'
+                            ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                            : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent)]'
                         }`}
                       >
                         {id}
@@ -1081,28 +1080,27 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     <button
                       type="button"
                       onClick={onDuplicateDrawing}
-                      className="h-7 rounded bg-[#2B2B33] hover:bg-[#3A3A44] text-[10px] text-white"
+                      className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[10px] text-[var(--text-primary)]"
                     >
                       + Duplicate Pose
                     </button>
                     <button
                       type="button"
                       onClick={onCreateBlankDrawing}
-                      className="h-7 rounded bg-[#2B2B33] hover:bg-[#3A3A44] text-[10px] text-white"
+                      className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[10px] text-[var(--text-primary)]"
                     >
                       + Blank Pose
                     </button>
                   </div>
                 </>
               ) : (
-                <p className="text-[11px] text-[#A1A1AA]">
+                <p className="text-[11px] text-[var(--text-muted)]">
                   Select a Drawing or Smart Object layer to swap symbol frames.
                 </p>
               )}
             </div>
 
-            {/* Auto Lip-Sync Generator */}
-            <div className="p-2.5 rounded-lg bg-[#1C1C21] border border-[#32323A] space-y-2">
+            <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
               <div className="text-[11px] font-semibold text-[#F59E0B] flex items-center gap-1.5">
                 <Mic className="w-3.5 h-3.5" />
                 <span>Auto Lip-Sync (8 Phonemes A–G, X)</span>
@@ -1113,49 +1111,43 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                 value={dialogueText}
                 onChange={(e) => setDialogueText(e.target.value)}
                 placeholder="Type speech e.g. HELLO TOONSE"
-                className="w-full h-8 px-2 rounded bg-[#141418] border border-[#3F3F46] text-xs text-white"
+                className="w-full h-8 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               />
               <button
                 type="button"
                 onClick={() => onGenerateAutoLipSync(dialogueText)}
                 className="w-full h-8 rounded bg-[#D97706] hover:bg-[#B45309] text-white text-[11px] font-medium"
               >
-                Generate Mouth Symbol & Keyframes
+                Generate Mouth Symbol &amp; Keyframes
               </button>
               {audioLayers.length > 0 && (
                 <button
                   type="button"
                   onClick={() => onGenerateAutoLipSync('', audioLayers[0].id)}
-                  className="w-full h-7 rounded bg-[#2E2E36] hover:bg-[#3B82F6] text-[10px] text-white"
+                  className="w-full h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[10px] text-[var(--text-primary)] hover:text-white"
                 >
                   Sync from Audio: {audioLayers[0].name}
                 </button>
               )}
             </div>
 
-            {/* 2.5D Parallax Turn & 360° 5-Angle Turnaround */}
-            <div className="p-2.5 rounded-lg bg-[#1C1C21] border border-[#32323A] space-y-2">
+            <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
               <div className="text-[11px] font-semibold text-[#A855F7]">
-                2.5D Parallax Turn & 360° Angles
+                2.5D Parallax Turn &amp; 360° Angles
               </div>
-              <div className="flex justify-between text-[10px] text-[#A1A1AA]">
-                <span>Head/Body Parallax Turn</span>
-                <span className="font-mono text-white">{parallaxVal}%</span>
-              </div>
-              <input
-                type="range"
-                aria-label="2.5D Parallax Turn"
+              <StudioSlider
+                label="Head/Body Parallax Turn"
+                ariaLabel="2.5D Parallax Turn"
                 min={-100}
                 max={100}
                 value={parallaxVal}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
+                formatValue={(v) => `${v}%`}
+                onChange={(v) => {
                   setParallaxVal(v);
                   onApply25DParallaxTurn(v / 100);
                 }}
-                className="studio-slider w-full"
               />
-              <div className="text-[10px] text-[#A1A1AA] pt-1">360° 5-Angle Turnaround Slots:</div>
+              <div className="text-[10px] text-[var(--text-muted)] pt-1">360° 5-Angle Turnaround Slots:</div>
               <div className="grid grid-cols-5 gap-1">
                 {TURN_SLOTS.map((s) => {
                   const assigned = activeLayer?.turnaroundAngles?.[s.id];
@@ -1166,15 +1158,21 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                       onClick={() =>
                         assigned ? onJumpTurnaroundAngle(s.id) : onAssignTurnaroundAngle(s.id)
                       }
-                      title={assigned ? `Switch to ${s.label} (Cell ${assigned})` : `Assign current drawing as ${s.label}`}
+                      title={
+                        assigned
+                          ? `Switch to ${s.label} (Cell ${assigned})`
+                          : `Assign current drawing as ${s.label}`
+                      }
                       className={`h-8 rounded text-[9px] font-medium border flex flex-col items-center justify-center ${
                         assigned
-                          ? 'bg-[#7C3AED]/30 border-[#A855F7] text-white'
-                          : 'bg-[#25252C] border-[#383842] text-[#A1A1AA]'
+                          ? 'bg-[#7C3AED]/25 border-[#A855F7] text-[var(--text-primary)]'
+                          : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-muted)]'
                       }`}
                     >
                       <span>{s.label.split(' ')[0]}</span>
-                      <span className="font-mono text-[8px] opacity-80">{assigned ? `#${assigned}` : '+Set'}</span>
+                      <span className="font-mono text-[8px] opacity-80">
+                        {assigned ? `#${assigned}` : '+Set'}
+                      </span>
                     </button>
                   );
                 })}
@@ -1186,13 +1184,13 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
         {/* ==================== TAB 4: PHOTOSHOP LAYER COMPS ==================== */}
         {tab === 'comps' && (
           <div className="space-y-3">
-            <div className="p-2.5 rounded-lg bg-[#1C1C21] border border-[#32323A] space-y-2">
-              <div className="text-[11px] font-semibold text-white flex items-center gap-1.5">
-                <Bookmark className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
+              <div className="text-[11px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                <Bookmark className="w-3.5 h-3.5 text-[var(--accent)]" />
                 <span>Layer Comps (1-Click Pose Presets)</span>
               </div>
-              <p className="text-[10px] text-[#A1A1AA]">
-                Save complete character poses (visibility, transforms, bones, mouth/eye drawings) to switch instantly between Standing, Sleeping, or Talking.
+              <p className="text-[10px] text-[var(--text-muted)]">
+                Save complete character poses (visibility, transforms, bones, mouth/eye drawings) to switch instantly.
               </p>
               <div className="flex gap-1.5">
                 <input
@@ -1201,7 +1199,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                   value={compName}
                   onChange={(e) => setCompName(e.target.value)}
                   placeholder="e.g. Sleeping Pose"
-                  className="flex-1 h-8 px-2 rounded bg-[#141418] border border-[#3F3F46] text-xs text-white"
+                  className="flex-1 h-8 px-2 rounded bg-[var(--bg-input)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                 />
                 <button
                   type="button"
@@ -1209,7 +1207,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     onSaveLayerComp(compName || `Pose ${(scene.layerComps?.length ?? 0) + 1}`);
                     setCompName('');
                   }}
-                  className="h-8 px-3 rounded bg-[#3B82F6] hover:bg-[#2563EB] text-white text-[11px] font-medium shrink-0"
+                  className="h-8 px-3 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11px] font-medium shrink-0"
                 >
                   Save
                 </button>
@@ -1218,26 +1216,26 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
 
             <div className="space-y-1.5">
               {(scene.layerComps ?? []).length === 0 ? (
-                <div className="p-4 text-center text-[11px] text-[#71717A] border border-dashed border-[#34343B] rounded-lg">
-                  No Layer Comps saved yet. Pose your character and click Save!
+                <div className="p-4 text-center text-[11px] text-[var(--text-muted)] border border-dashed border-[var(--border-strong)] rounded-lg">
+                  No Layer Comps saved yet. Pose your character and click Save.
                 </div>
               ) : (
                 (scene.layerComps ?? []).map((comp) => (
                   <div
                     key={comp.id}
-                    className="p-2 rounded-md bg-[#1D1D22] border border-[#32323A] flex items-center justify-between gap-2"
+                    className="p-2 rounded-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-between gap-2"
                   >
                     <button
                       type="button"
                       onClick={() => onApplyLayerComp(comp)}
-                      className="flex-1 text-left text-xs font-medium text-white hover:text-[#38BDF8] truncate"
+                      className="flex-1 text-left text-xs font-medium text-[var(--text-primary)] hover:text-[var(--accent)] truncate"
                     >
                       {comp.name}
                     </button>
                     <button
                       type="button"
                       onClick={() => onApplyLayerComp(comp)}
-                      className="px-2 py-1 rounded bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[10px]"
+                      className="px-2 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[10px]"
                     >
                       Apply
                     </button>
@@ -1245,7 +1243,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                       type="button"
                       onClick={() => onDeleteLayerComp(comp.id)}
                       aria-label={`Delete comp ${comp.name}`}
-                      className="w-6 h-6 rounded hover:bg-[#7F1D1D] flex items-center justify-center text-[#A1A1AA] hover:text-white"
+                      className="w-6 h-6 rounded hover:bg-[#DC2626] flex items-center justify-center text-[var(--text-muted)] hover:text-white"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>

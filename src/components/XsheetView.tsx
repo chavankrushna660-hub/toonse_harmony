@@ -24,35 +24,35 @@ export const XsheetView: React.FC<XsheetViewProps> = ({
   return (
     <div
       data-testid="toonse-xsheet-view"
-      className="flex-1 min-w-0 min-h-0 bg-[#252529] flex flex-col overflow-hidden"
+      className="flex-1 min-w-0 min-h-0 bg-[var(--bg-panel)] flex flex-col overflow-hidden"
     >
-      <div className="px-3 py-2 bg-[#2B2B30] border-b border-[#18181B] flex items-center justify-between gap-2 shrink-0">
+      <div className="px-3 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-2 shrink-0">
         <div>
-          <h2 className="text-xs font-semibold text-[#F4F4F5]">
+          <h2 className="text-xs font-semibold text-[var(--text-primary)]">
             Exposure Sheet (Xsheet)
           </h2>
-          <p className="text-[11px] text-[#A1A1AA]">
+          <p className="text-[11px] text-[var(--text-muted)]">
             Click any cell to select frame or type a Drawing ID (e.g. 1, 2, 3) to swap exposure.
           </p>
         </div>
-        <span className="text-xs font-mono tabular-nums text-[#A1A1AA]">
+        <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
           {scene.totalFrames} frames · {scene.fps} fps
         </span>
       </div>
 
       <div className="flex-1 overflow-auto">
         <table className="w-full border-collapse text-xs font-mono tabular-nums">
-          <thead className="sticky top-0 z-10 bg-[#2D2D33] text-[#D4D4D8]">
+          <thead className="sticky top-0 z-10 bg-[var(--bg-surface)] text-[var(--text-secondary)]">
             <tr>
-              <th className="w-14 px-2 py-2 border-b border-r border-[#1A1A1E] text-center font-semibold">
+              <th className="w-14 px-2 py-2 border-b border-r border-[var(--border-subtle)] text-center font-semibold">
                 Frame
               </th>
               {drawingLayers.map((layer) => (
                 <th
                   key={layer.id}
                   onClick={() => onSelectLayer(layer.id)}
-                  className={`min-w-[120px] px-3 py-2 border-b border-r border-[#1A1A1E] text-left cursor-pointer ${
-                    layer.id === activeLayerId ? 'bg-[#3B82F6]/25 text-white' : ''
+                  className={`min-w-[120px] px-3 py-2 border-b border-r border-[var(--border-subtle)] text-left cursor-pointer ${
+                    layer.id === activeLayerId ? 'bg-[var(--accent)]/20 text-[var(--text-primary)]' : ''
                   }`}
                 >
                   <div className="flex items-center gap-1.5">
@@ -75,16 +75,16 @@ export const XsheetView: React.FC<XsheetViewProps> = ({
                   key={frame}
                   className={`${
                     isCurrent
-                      ? 'bg-[#DC2626]/20'
+                      ? 'bg-[#DC2626]/18'
                       : isBeat
-                        ? 'bg-[#29292E]'
-                        : 'bg-[#232327]'
+                        ? 'bg-[var(--bg-surface)]'
+                        : 'bg-[var(--bg-panel)]'
                   }`}
                 >
                   <td
                     onClick={() => onSetFrame(frame)}
-                    className={`px-2 py-1.5 border-b border-r border-[#1A1A1E] text-center cursor-pointer ${
-                      isCurrent ? 'bg-[#DC2626] text-white font-bold' : 'text-[#A1A1AA]'
+                    className={`px-2 py-1.5 border-b border-r border-[var(--border-subtle)] text-center cursor-pointer ${
+                      isCurrent ? 'bg-[#DC2626] text-white font-bold' : 'text-[var(--text-muted)]'
                     }`}
                   >
                     {frame}
@@ -102,23 +102,24 @@ export const XsheetView: React.FC<XsheetViewProps> = ({
                           onSelectLayer(layer.id);
                           onSetFrame(frame);
                         }}
-                        className={`px-2 py-1 border-b border-r border-[#1A1A1E] ${
-                          layer.id === activeLayerId ? 'bg-[#3B82F6]/8' : ''
+                        className={`px-2 py-1 border-b border-r border-[var(--border-subtle)] ${
+                          layer.id === activeLayerId ? 'bg-[var(--accent)]/8' : ''
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">
                           <input
                             type="text"
                             aria-label={`${layer.name} frame ${frame} cell`}
+                            disabled={layer.locked}
                             value={exp}
                             onChange={(e) => onSetCellExposure(layer.id, frame, e.target.value)}
                             placeholder="—"
-                            className={`w-16 bg-transparent px-1 py-0.5 rounded text-xs outline-none focus:bg-[#1B1B1E] focus:ring-1 focus:ring-[#3B82F6] ${
-                              isHold ? 'text-[#71717A]' : 'text-[#F4F4F5] font-semibold'
+                            className={`w-16 bg-transparent px-1 py-0.5 rounded text-xs outline-none focus:bg-[var(--bg-input)] focus:ring-1 focus:ring-[var(--accent)] disabled:opacity-50 ${
+                              isHold ? 'text-[var(--text-muted)]' : 'text-[var(--text-primary)] font-semibold'
                             }`}
                           />
                           {isHold && (
-                            <span className="text-[10px] text-[#52525B]" aria-hidden="true">
+                            <span className="text-[10px] text-[var(--text-muted)]" aria-hidden="true">
                               │
                             </span>
                           )}

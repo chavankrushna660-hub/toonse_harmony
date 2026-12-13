@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { hexToHsv, normalizeHex, shadeHexColor } from '../engine/colorUtils';
 import {
   evaluateWorldTransform,
   getExposedDrawingId,
@@ -13,7 +14,6 @@ import {
 import { getCachedImage } from '../engine/rasterEngine';
 import {
   AnimationScene,
-  ArtSubLayerId,
   ColourPot,
   Layer3DVfxConfig,
   Point3D,
@@ -26,23 +26,31 @@ import {
   computeDeterministic3DParticles,
   DEFAULT_3D_VFX,
 } from '../engine/vfxAndObjects';
+import {
+  StudioColorButton,
+  StudioColorWheel,
+  StudioSelect,
+  StudioSlider,
+  StudioToggle,
+} from './StudioControls';
 
 interface Stage3DViewProps {
   scene: AnimationScene;
   currentFrame: number;
   activeLayerId: string;
+  theme: 'dark' | 'light';
+  activeColorHex: string;
   onSelectLayer: (layerId: string) => void;
   onUpdateLayer3DTransform: (layerId: string, patch: Partial<Transform2D>) => void;
   onUpdateLayer3DVfx: (layerId: string, patch: Partial<Layer3DVfxConfig>) => void;
   onRecord3DKeyframe: (layerId: string) => void;
+  onColorFill3DLayer: (layerId: string, hexColor: string, recolorExistingFills: boolean) => void;
   onAddActiveTo3DSpace?: () => void;
-  onRemoveFrom3DSpace?: (layerId: string) => void;
+  onReturnToFlat2D?: (layerId: string) => void;
   onBackToCamera?: () => void;
 }
 
-type CameraPreset = 'perspective' | 'top' | 'side' | 'front';
-
-const SUB_KEYS: ArtSubLayerId[] = ['underlay', 'colour', 'line', 'overlay'];
+type CameraPreset = 'perspective' | 'isometric' | 'front' | 'back' | 'top' | 'side';
 
 const VFX_PRESETS: Array<{ id: Vfx3DPreset; label: string }> = [
   { id: 'none', label: 'None' },
@@ -58,22 +66,57 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
   scene,
   currentFrame,
   activeLayerId,
+  theme,
+  activeColorHex,
   onSelectLayer,
   onUpdateLayer3DTransform,
   onUpdateLayer3DVfx,
   onRecord3DKeyframe,
+  onColorFill3DLayer,
   onAddActiveTo3DSpace,
-  onRemoveFrom3DSpace,
+  onReturnToFlat2D,
   onBackToCamera,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [preset, setPreset] = useState<CameraPreset>('perspective');
-  const [orbitYaw, setOrbitYaw] = useState(-24);
-  const [orbitPitch, setOrbitPitch] = useState(16);
+  const [orbitYaw, setOrbitYaw] = useState(-26);
+  const [orbitPitch, setOrbitPitch] = useState(18);
   const [orbitZoom, setOrbitZoom] = useState(1.0);
+  const [turntableOn, setTurntableOn] = useState(false);
+  const [showGrid, setShowGrid] = useState(true);
+  const [showBoundsFrame, setShowBoundsFrame] = useState(false);
   const [showAllSceneLayers, setShowAllSceneLayers] = useState(false);
-  const [panelTab, setPanelTab] = useState<'transform' | 'vfx'>('transform');
+  const [panelTab, setPanelTab] = useState<'transform' | 'color' | 'vfx'>('transform');
+  const pickInitial3DColor = (hex: string): string => {
+    const clean = normalizeHex(hex || '#3B82F6');
+    const hsv = hexToHsv(clean);
+    return hsv.v < 24 ? '#F97316' : clean;
+  };
+  const [fillColor3D, setFillColor3D] = useState<string>(() => pickInitial3DColor(activeColorHex));
   const dragRef = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
+
+  useEffect(() => {
+    const clean = normalizeHex(activeColorHex || '#3B82F6');
+    if (hexToHsv(clean).v >= 24) {
+      setFillColor3D(clean);
+    }
+  }, [activeColorHex]);
+
+  // Smooth 360-degree studio turntable spin when toggled
+  useEffect(() => {
+    if (!turntableOn) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      lastTs = now;
+      setPreset('perspective');
+      setOrbitYaw((y) => (y + dt * 38) % 360);
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [turntableOn]);
 
   const layersIn3D = useMemo(
     () => scene.layers.filter((l) => (l.type === 'drawing' || l.type === 'image') && l.in3DSpace),
@@ -87,7 +130,6 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
     return layersIn3D;
   }, [layersIn3D, scene.layers, showAllSceneLayers]);
 
-  // Prefer the active layer if it's visible in 3D Space, otherwise first 3D layer
   const selected3DLayer: StudioLayer | undefined = useMemo(() => {
     const exact = visible3DLayers.find((l) => l.id === activeLayerId);
     if (exact) return exact;
@@ -119,17 +161,40 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    // Clean architectural 3D viewport backdrop
+    // Theme-aware architectural 3D studio backdrop
     const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-    bgGrad.addColorStop(0, '#131419');
-    bgGrad.addColorStop(1, '#1B1D24');
+    if (theme === 'light') {
+      bgGrad.addColorStop(0, '#E8ECF2');
+      bgGrad.addColorStop(1, '#D7DEE8');
+    } else {
+      bgGrad.addColorStop(0, '#13151B');
+      bgGrad.addColorStop(1, '#1C1F28');
+    }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, w, h);
 
     const effYaw =
-      preset === 'top' ? 0 : preset === 'side' ? -90 : preset === 'front' ? 0 : orbitYaw;
+      preset === 'top'
+        ? 0
+        : preset === 'side'
+          ? -90
+          : preset === 'front'
+            ? 0
+            : preset === 'back'
+              ? 180
+              : preset === 'isometric'
+                ? -38
+                : orbitYaw;
     const effPitch =
-      preset === 'top' ? 86 : preset === 'side' ? 0 : preset === 'front' ? 0 : orbitPitch;
+      preset === 'top'
+        ? 86
+        : preset === 'side'
+          ? 0
+          : preset === 'front' || preset === 'back'
+            ? 0
+            : preset === 'isometric'
+              ? 28
+              : orbitPitch;
 
     const yawRad = (effYaw * Math.PI) / 180;
     const pitchRad = (effPitch * Math.PI) / 180;
@@ -140,15 +205,15 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
 
     const cx = w * 0.5;
     const cyScr = h * 0.52;
-    const worldScale = Math.min(w / Math.max(640, scene.width * 1.25), h / Math.max(420, scene.height * 1.25)) * orbitZoom;
+    const worldScale =
+      Math.min(w / Math.max(640, scene.width * 1.25), h / Math.max(420, scene.height * 1.25)) *
+      orbitZoom;
 
     const projectView = (p: Point3D): { x: number; y: number; depth: number; scale: number } => {
-      // Shift stage coordinates so stage center is (0, 0, 0)
       const lx = p.x - scene.width * 0.5;
       const ly = p.y - scene.height * 0.5;
       const lz = p.z;
 
-      // Orbit yaw (around Y) then pitch (around X)
       const x1 = lx * cy + lz * sy;
       const z1 = -lx * sy + lz * cy;
       const y2 = ly * cp - z1 * sp;
@@ -164,48 +229,51 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
       };
     };
 
-    // 1. 3D Floor Reference Grid at Y = scene.height * 0.85
+    // 1. Optional 3D Floor Reference Grid at Y = scene.height * 0.85
     const floorY = scene.height * 0.85;
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
-    ctx.lineWidth = 1;
-    const gridHalf = 700;
-    const gridStep = 140;
-    for (let gx = -gridHalf; gx <= gridHalf; gx += gridStep) {
-      const a = projectView({ x: scene.width * 0.5 + gx, y: floorY, z: -gridHalf });
-      const b = projectView({ x: scene.width * 0.5 + gx, y: floorY, z: gridHalf });
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
-    }
-    for (let gz = -gridHalf; gz <= gridHalf; gz += gridStep) {
-      const a = projectView({ x: scene.width * 0.5 - gridHalf, y: floorY, z: gz });
-      const b = projectView({ x: scene.width * 0.5 + gridHalf, y: floorY, z: gz });
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
-    }
+    if (showGrid) {
+      ctx.strokeStyle =
+        theme === 'light' ? 'rgba(51, 65, 85, 0.14)' : 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 1;
+      const gridHalf = 700;
+      const gridStep = 140;
+      for (let gx = -gridHalf; gx <= gridHalf; gx += gridStep) {
+        const a = projectView({ x: scene.width * 0.5 + gx, y: floorY, z: -gridHalf });
+        const b = projectView({ x: scene.width * 0.5 + gx, y: floorY, z: gridHalf });
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+      for (let gz = -gridHalf; gz <= gridHalf; gz += gridStep) {
+        const a = projectView({ x: scene.width * 0.5 - gridHalf, y: floorY, z: gz });
+        const b = projectView({ x: scene.width * 0.5 + gridHalf, y: floorY, z: gz });
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
 
-    // 2. World Origin XYZ Axes
-    const origin = projectView({ x: scene.width * 0.5, y: floorY, z: 0 });
-    const axisX = projectView({ x: scene.width * 0.5 + 150, y: floorY, z: 0 });
-    const axisY = projectView({ x: scene.width * 0.5, y: floorY - 150, z: 0 });
-    const axisZ = projectView({ x: scene.width * 0.5, y: floorY, z: 150 });
-    const drawAxis = (to: { x: number; y: number }, col: string, label: string) => {
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(origin.x, origin.y);
-      ctx.lineTo(to.x, to.y);
-      ctx.stroke();
-      ctx.fillStyle = col;
-      ctx.font = '600 10px "JetBrains Mono", monospace';
-      ctx.fillText(label, to.x + 4, to.y + 3);
-    };
-    drawAxis(axisX, '#EF4444', 'X');
-    drawAxis(axisY, '#22C55E', 'Y');
-    drawAxis(axisZ, '#38BDF8', 'Z');
+      // 2. World Origin XYZ Axes
+      const origin = projectView({ x: scene.width * 0.5, y: floorY, z: 0 });
+      const axisX = projectView({ x: scene.width * 0.5 + 140, y: floorY, z: 0 });
+      const axisY = projectView({ x: scene.width * 0.5, y: floorY - 140, z: 0 });
+      const axisZ = projectView({ x: scene.width * 0.5, y: floorY, z: 140 });
+      const drawAxis = (to: { x: number; y: number }, col: string, label: string) => {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(origin.x, origin.y);
+        ctx.lineTo(to.x, to.y);
+        ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.font = '600 10px "JetBrains Mono", monospace';
+        ctx.fillText(label, to.x + 4, to.y + 3);
+      };
+      drawAxis(axisX, '#EF4444', 'X');
+      drawAxis(axisY, '#16A34A', 'Y');
+      drawAxis(axisZ, '#0284C7', 'Z');
+    }
 
     const paletteMap = new Map<string, ColourPot>(scene.palette.map((p) => [p.id, p]));
 
@@ -215,12 +283,14 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
     };
 
     const resolveFillColor = (stroke: VectorStroke): string | null => {
-      if (stroke.kind === 'fill') return stroke.customColor || paletteMap.get(stroke.colorId)?.color || '#3B82F6';
+      if (stroke.kind === 'fill') {
+        return stroke.customColor || paletteMap.get(stroke.colorId)?.color || '#3B82F6';
+      }
       if (stroke.fillColorId) return paletteMap.get(stroke.fillColorId)?.color || null;
       return null;
     };
 
-    // 3. Prepare and depth-sort 3D drawing cards (back to front)
+    // 3. Prepare and depth-sort 3D drawings (back to front)
     const renderItems = visible3DLayers
       .filter((l) => l.visible)
       .map((layer) => {
@@ -228,6 +298,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
         const mat4 = transformToMat4(evalW.localTransform, scene.width, scene.height);
         const cellId = layer.type === 'drawing' ? getExposedDrawingId(layer, currentFrame) : null;
         const cell = cellId ? layer.drawings[cellId] : undefined;
+        // Order fills cleanly under outlines: underlay -> colour -> line -> overlay
         const strokes: VectorStroke[] = cell
           ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay]
           : [];
@@ -251,6 +322,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
       strokes: VectorStroke[],
       mat4: ReturnType<typeof transformToMat4>,
       zOffset: number,
+      shadeFactor: number,
       tintOverride?: string,
       alphaMul = 1
     ) => {
@@ -273,13 +345,20 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
         }
         if (stroke.closed || stroke.kind === 'fill') ctx.closePath();
 
-        const fillCol = tintOverride || resolveFillColor(stroke);
+        const rawFill = resolveFillColor(stroke);
+        const fillCol = tintOverride || (rawFill ? shadeHexColor(rawFill, shadeFactor) : null);
         if (fillCol && (stroke.kind === 'fill' || stroke.fillColorId)) {
           ctx.fillStyle = fillCol;
           ctx.fill();
+          // Seam-sealing overdraw around filled areas so ZERO hairline gap ever shows in 3D!
+          ctx.strokeStyle = fillCol;
+          ctx.lineWidth = Math.max(1.8, 2.4 * avgScale);
+          ctx.lineJoin = 'round';
+          ctx.stroke();
         }
         if (stroke.kind !== 'fill') {
-          ctx.strokeStyle = tintOverride || resolveStrokeColor(stroke);
+          const rawStroke = resolveStrokeColor(stroke);
+          ctx.strokeStyle = tintOverride || shadeHexColor(rawStroke, shadeFactor);
           ctx.lineWidth = Math.max(1.2, stroke.size * avgScale);
           ctx.lineCap = stroke.lineCap || 'round';
           ctx.lineJoin = stroke.lineJoin || 'round';
@@ -297,40 +376,40 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
         : { ...DEFAULT_3D_VFX };
       const scaleZ = evalW.localTransform.scaleZ ?? 1;
 
-      // 3D Floor Shadow projection when shadowDepth > 0
-      if (vfx.enabled && vfx.shadowDepth > 0) {
-        const sCorners = [
-          { x: bounds.minX, y: bounds.minY, z: 0 },
-          { x: bounds.maxX, y: bounds.minY, z: 0 },
-          { x: bounds.maxX, y: bounds.maxY, z: 0 },
-          { x: bounds.minX, y: bounds.maxY, z: 0 },
-        ].map((c) => {
-          const w3 = applyMat4ToPoint3D(mat4, c);
-          return projectView({ x: w3.x, y: floorY - 2, z: w3.z });
-        });
+      // 3D Floor Shadow projection (soft silhouette shadow on floor)
+      if (vfx.enabled && vfx.shadowDepth > 0 && strokes.length > 0) {
         ctx.save();
-        ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.55, vfx.shadowDepth / 110)})`;
-        ctx.beginPath();
-        sCorners.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-        ctx.closePath();
-        ctx.fill();
+        ctx.globalAlpha = Math.min(0.42, vfx.shadowDepth / 120);
+        for (const stroke of strokes) {
+          if (stroke.points.length < 2) continue;
+          const sPts = stroke.points.map((pt) => {
+            const w3 = applyMat4ToPoint3D(mat4, { x: pt.x, y: pt.y, z: 0 });
+            return projectView({ x: w3.x, y: floorY - 2, z: w3.z });
+          });
+          ctx.beginPath();
+          ctx.moveTo(sPts[0].x, sPts[0].y);
+          for (let i = 1; i < sPts.length; i++) ctx.lineTo(sPts[i].x, sPts[i].y);
+          if (stroke.closed || stroke.kind === 'fill') {
+            ctx.closePath();
+            ctx.fillStyle = '#090A0F';
+            ctx.fill();
+          } else {
+            ctx.strokeStyle = '#090A0F';
+            ctx.lineWidth = Math.max(2, stroke.size * 0.7);
+            ctx.lineCap = 'round';
+            ctx.stroke();
+          }
+        }
         ctx.restore();
       }
 
-      // Volumetric 3D Light Beam VFX (soft radial falloff with zero clipped edge)
+      // Volumetric 3D Light Beam VFX (smooth radial falloff, zero clipping edge)
       if (vfx.enabled && vfx.lightIntensity > 2) {
         const angRad = ((vfx.lightAngle || -35) * Math.PI) / 180;
         const outerR = Math.max(170, Math.max(bounds.width, bounds.height) * centerProj.scale * 1.15);
         const srcX = centerProj.x + Math.cos(angRad) * (outerR * 0.35);
         const srcY = centerProj.y + Math.sin(angRad) * (outerR * 0.35);
-        const grad = ctx.createRadialGradient(
-          srcX,
-          srcY,
-          4,
-          centerProj.x,
-          centerProj.y,
-          outerR
-        );
+        const grad = ctx.createRadialGradient(srcX, srcY, 4, centerProj.x, centerProj.y, outerR);
         grad.addColorStop(0, `rgba(255, 250, 220, ${(vfx.lightIntensity / 100) * 0.28})`);
         grad.addColorStop(0.5, `rgba(56, 189, 248, ${(vfx.lightIntensity / 100) * 0.12})`);
         grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
@@ -343,8 +422,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
         ctx.restore();
       }
 
-      // Draw translucent 3D card frame around the drawing's actual bounds
-      const pad = 16;
+      const pad = 12;
       const corners3D = [
         { x: bounds.minX - pad, y: bounds.minY - pad, z: 0 },
         { x: bounds.maxX + pad, y: bounds.minY - pad, z: 0 },
@@ -353,26 +431,39 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
       ];
       const projCorners = corners3D.map((c) => projectView(applyMat4ToPoint3D(mat4, c)));
 
-      ctx.save();
-      ctx.beginPath();
-      projCorners.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-      ctx.closePath();
-      ctx.fillStyle = isSelected ? 'rgba(59, 130, 246, 0.10)' : 'rgba(255, 255, 255, 0.04)';
-      ctx.fill();
-      ctx.strokeStyle = isSelected ? '#38BDF8' : 'rgba(148, 163, 184, 0.35)';
-      ctx.lineWidth = isSelected ? 2 : 1;
-      ctx.stroke();
-      ctx.restore();
+      // NEVER draw an empty translucent box behind colored artwork unless user explicitly toggles Bounds Frame!
+      if (showBoundsFrame) {
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        projCorners.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.closePath();
+        ctx.strokeStyle = isSelected ? '#38BDF8' : 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = isSelected ? 1.5 : 1;
+        ctx.stroke();
+        ctx.restore();
+      }
 
-      // Draw 3D Extrusion Depth slices along local Z (scaled by scaleZ!)
-      const extrudeLayers = vfx.enabled
-        ? Math.max(0, Math.min(14, Math.round((vfx.extrudeDepth * scaleZ) / 3.5)))
-        : 0;
-      if (extrudeLayers > 0 && strokes.length > 0) {
-        const totalDepth = vfx.extrudeDepth * scaleZ * 2.2;
-        for (let s = extrudeLayers; s >= 1; s--) {
-          const zOff = (s / extrudeLayers) * totalDepth;
-          drawVectorLayerAtOffsetZ(strokes, mat4, zOff, '#1E293B', 0.28 + (1 - s / extrudeLayers) * 0.25);
+      // True Solid Shaded 3D Extrusion Depth (back-to-front painter's slices with per-color shading)
+      const extrudeVal = vfx.enabled ? vfx.extrudeDepth : 8;
+      const extrudeSteps = Math.max(0, Math.min(22, Math.round((extrudeVal * scaleZ) / 1.6)));
+      if (extrudeSteps > 0 && strokes.length > 0) {
+        const totalDepth = extrudeVal * scaleZ * 2.2;
+        const lightBias = 0.58 + (Math.cos(((vfx.lightAngle || -35) * Math.PI) / 180) * 0.12);
+        // Determine whether back or front is farther from current orbit camera so painter's order is always true 3D!
+        const frontD = projectView(applyMat4ToPoint3D(mat4, { x: bounds.cx, y: bounds.cy, z: 0 })).depth;
+        const backD = projectView(
+          applyMat4ToPoint3D(mat4, { x: bounds.cx, y: bounds.cy, z: totalDepth })
+        ).depth;
+        const drawBackToFront = backD >= frontD;
+
+        for (let step = 0; step < extrudeSteps; step++) {
+          const s = drawBackToFront ? extrudeSteps - step : step + 1;
+          const t = s / extrudeSteps;
+          const zOff = t * totalDepth;
+          // Smooth shaded side-wall gradient from deeper rear to brighter bevel near front
+          const shade = Math.max(0.36, Math.min(0.92, lightBias * (0.72 + (1 - t) * 0.35)));
+          drawVectorLayerAtOffsetZ(strokes, mat4, zOff, shade, undefined, 0.98);
         }
       }
 
@@ -381,12 +472,26 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
         const shift = vfx.chromaticAberration * 0.85;
         ctx.save();
         ctx.globalCompositeOperation = 'screen';
-        drawVectorLayerAtOffsetZ(strokes, mat4Multiply(mat4, mat4Translate(-shift, 0, -2)), 0, '#EF4444', 0.45);
-        drawVectorLayerAtOffsetZ(strokes, mat4Multiply(mat4, mat4Translate(shift, 0, -2)), 0, '#06B6D4', 0.45);
+        drawVectorLayerAtOffsetZ(
+          strokes,
+          mat4Multiply(mat4, mat4Translate(-shift, 0, -2)),
+          0,
+          1,
+          '#EF4444',
+          0.42
+        );
+        drawVectorLayerAtOffsetZ(
+          strokes,
+          mat4Multiply(mat4, mat4Translate(shift, 0, -2)),
+          0,
+          1,
+          '#06B6D4',
+          0.42
+        );
         ctx.restore();
       }
 
-      // Main front artwork (with optional 3D Rim Glow!)
+      // Main front 3D artwork surface (with optional 3D Rim Glow!)
       ctx.save();
       if (vfx.enabled && vfx.glowIntensity > 0) {
         ctx.shadowColor = vfx.glowColor || '#38BDF8';
@@ -396,7 +501,6 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
       if (layer.type === 'image' && layer.imageDataUrl) {
         const img = getCachedImage(layer.imageDataUrl);
         if (img) {
-          // Project image bounding box corners cleanly into 3D viewport
           const p0 = projCorners[0];
           const p1 = projCorners[1];
           const p3 = projCorners[3];
@@ -413,27 +517,18 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
           ctx.restore();
         }
       } else {
-        drawVectorLayerAtOffsetZ(strokes, mat4, 0, undefined, 1);
+        // Front face gets clean studio key-light brightness
+        const frontShade = vfx.enabled ? 1 + (vfx.lightIntensity / 100) * 0.08 : 1;
+        drawVectorLayerAtOffsetZ(strokes, mat4, 0, frontShade, undefined, 1);
       }
       ctx.restore();
-
-      // Atmospheric Fog tint over distant objects
-      if (vfx.enabled && vfx.fogDensity > 0) {
-        const fogAlpha = Math.min(0.65, (vfx.fogDensity / 100) * 0.48);
-        ctx.save();
-        ctx.beginPath();
-        projCorners.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-        ctx.closePath();
-        ctx.fillStyle = `rgba(27, 29, 36, ${fogAlpha})`;
-        ctx.fill();
-        ctx.restore();
-      }
 
       // Animated 3D VFX Particles around this 3D drawing
       if (vfx.enabled && vfx.preset !== 'none') {
         const particles = computeDeterministic3DParticles(vfx, currentFrame, bounds);
         ctx.save();
-        ctx.globalCompositeOperation = vfx.preset === 'snow' || vfx.preset === 'rain' ? 'source-over' : 'lighter';
+        ctx.globalCompositeOperation =
+          vfx.preset === 'snow' || vfx.preset === 'rain' ? 'source-over' : 'lighter';
         for (const pt of particles) {
           const w3 = applyMat4ToPoint3D(mat4, { x: pt.x, y: pt.y, z: pt.z });
           const p2 = projectView(w3);
@@ -454,68 +549,111 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
         }
         ctx.restore();
       }
-
-      // Layer label at top-left of 3D plane
-      ctx.fillStyle = isSelected ? '#7DD3FC' : '#A1A1AA';
-      ctx.font = '600 10px "JetBrains Mono", monospace';
-      ctx.fillText(
-        `${layer.name} [Z:${Math.round(evalW.localTransform.z)}]`,
-        projCorners[0].x + 4,
-        projCorners[0].y - 6
-      );
     }
 
     ctx.restore();
-  }, [scene, currentFrame, visible3DLayers, selected3DLayer, preset, orbitYaw, orbitPitch, orbitZoom]);
+  }, [
+    scene,
+    currentFrame,
+    visible3DLayers,
+    selected3DLayer,
+    preset,
+    orbitYaw,
+    orbitPitch,
+    orbitZoom,
+    showGrid,
+    showBoundsFrame,
+    theme,
+  ]);
 
   const activeT = activeEval?.localTransform;
+  const isLocked = Boolean(selected3DLayer?.locked);
 
   return (
     <div
       data-testid="toonse-3d-stage"
-      className="flex-1 min-w-0 min-h-0 bg-[#15161B] flex flex-col lg:flex-row overflow-hidden select-none"
+      className="flex-1 min-w-0 min-h-0 bg-[var(--bg-app)] flex flex-col lg:flex-row overflow-hidden select-none"
     >
       {/* Left/Main 3D Viewport Area */}
       <div className="flex-1 min-w-0 min-h-[260px] flex flex-col relative">
         {/* Top 3D Camera Controls Bar */}
-        <div className="h-10 bg-[#1F2026] border-b border-[#2D2F38] px-2.5 flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
+        <div className="h-10 bg-[var(--bg-panel)] border-b border-[var(--border-subtle)] px-2.5 flex items-center justify-between gap-2 shrink-0 overflow-x-auto">
           <div className="flex items-center gap-1 shrink-0">
-            <span className="text-xs font-semibold text-white mr-1">3D Space</span>
-            {(['perspective', 'front', 'top', 'side'] as CameraPreset[]).map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => setPreset(p)}
-                className={`h-6 px-2 rounded text-[11px] capitalize transition-colors ${
-                  preset === p
-                    ? 'bg-[#3B82F6] text-white font-medium'
-                    : 'bg-[#2A2C34] text-[#A1A1AA] hover:text-white'
-                }`}
-              >
-                {p}
-              </button>
-            ))}
+            <span className="text-xs font-semibold text-[var(--text-primary)] mr-1">3D Space</span>
+            {(['perspective', 'isometric', 'front', 'back', 'top', 'side'] as CameraPreset[]).map(
+              (p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => {
+                    setTurntableOn(false);
+                    setPreset(p);
+                  }}
+                  className={`h-6 px-2 rounded text-[11px] capitalize transition-colors ${
+                    preset === p && !turntableOn
+                      ? 'bg-[var(--accent)] text-white font-medium'
+                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)]'
+                  }`}
+                >
+                  {p === 'isometric' ? 'Iso' : p}
+                </button>
+              )
+            )}
+            <button
+              type="button"
+              data-testid="3d-turntable-btn"
+              onClick={() => setTurntableOn((v) => !v)}
+              className={`h-6 px-2 rounded text-[11px] transition-colors border ${
+                turntableOn
+                  ? 'bg-[#D97706] border-[#F59E0B] text-white font-semibold'
+                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              360° Spin
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => setShowGrid((v) => !v)}
+              className={`h-6 px-2 rounded text-[10px] border transition-colors ${
+                showGrid
+                  ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--accent)] font-medium'
+                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-muted)]'
+              }`}
+            >
+              Grid
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBoundsFrame((v) => !v)}
+              className={`h-6 px-2 rounded text-[10px] border transition-colors ${
+                showBoundsFrame
+                  ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--accent)] font-medium'
+                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-muted)]'
+              }`}
+            >
+              Bounds
+            </button>
+            <button
+              type="button"
               onClick={() => setShowAllSceneLayers((v) => !v)}
               className={`h-6 px-2 rounded text-[10px] border transition-colors ${
                 showAllSceneLayers
-                  ? 'bg-[#3B82F6]/20 border-[#3B82F6] text-[#93C5FD]'
-                  : 'bg-[#262830] border-[#3B3E4A] text-[#A1A1AA] hover:text-white'
+                  ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--accent)] font-medium'
+                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-muted)]'
               }`}
             >
-              {showAllSceneLayers ? 'Showing All Layers' : `3D Added Only (${layersIn3D.length})`}
+              {showAllSceneLayers ? 'All Layers' : `3D Added (${layersIn3D.length})`}
             </button>
             {onBackToCamera && (
               <button
                 type="button"
                 onClick={onBackToCamera}
-                className="h-6 px-2 rounded bg-[#2A2C34] hover:bg-[#383B46] text-[10px] text-[#E4E4E7]"
+                className="h-6 px-2 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[10px] text-[var(--text-primary)]"
               >
-                Back to 2D Stage
+                2D Stage
               </button>
             )}
           </div>
@@ -529,6 +667,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
             aria-label="3D Multiplane Viewport"
             onPointerDown={(e) => {
               e.currentTarget.setPointerCapture(e.pointerId);
+              setTurntableOn(false);
               if (preset !== 'perspective') setPreset('perspective');
               dragRef.current = { x: e.clientX, y: e.clientY, yaw: orbitYaw, pitch: orbitPitch };
             }}
@@ -543,18 +682,24 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
             }}
             onWheel={(e) => {
               e.preventDefault();
-              setOrbitZoom((z) => Math.max(0.4, Math.min(2.6, Number((z * (e.deltaY < 0 ? 1.08 : 0.92)).toFixed(2)))));
+              setOrbitZoom((z) =>
+                Math.max(0.4, Math.min(2.6, Number((z * (e.deltaY < 0 ? 1.08 : 0.92)).toFixed(2))))
+              );
             }}
             className="w-full h-full block cursor-grab active:cursor-grabbing touch-none"
           />
 
-          {/* Empty 3D Space Guidance Overlay (when user opens 3D Space before adding a selected drawing) */}
+          {/* Empty 3D Space Guidance Overlay */}
           {visible3DLayers.length === 0 && (
             <div className="absolute inset-0 flex items-center justify-center p-4 pointer-events-none">
-              <div className="pointer-events-auto max-w-sm rounded-xl bg-[#1E1F26]/95 border border-[#383B47] p-4 text-center space-y-2.5 shadow-2xl">
-                <div className="text-sm font-semibold text-white">No Drawing Added to 3D Space Yet</div>
-                <p className="text-xs text-[#A1A1AA]">
-                  Draw on the 2D stage, select your drawing, and click <strong className="text-[#7DD3FC]">Add to 3D Space</strong> — only your selected drawing will appear here with X/Y/Z sliders and 3D VFX.
+              <div className="pointer-events-auto max-w-sm rounded-xl bg-[var(--bg-elevated)]/95 border border-[var(--border-strong)] p-4 text-center space-y-2.5 shadow-2xl">
+                <div className="text-sm font-semibold text-[var(--text-primary)]">
+                  No Drawing in 3D Space Yet
+                </div>
+                <p className="text-xs text-[var(--text-muted)]">
+                  Draw and color on the 2D canvas, select your drawing, and click{' '}
+                  <strong className="text-[var(--accent)]">Add to 3D Space</strong> to bring strictly
+                  that drawing here with solid 3D shading, closed-gap fill, X/Y/Z sliders, and VFX.
                 </p>
                 <div className="flex items-center justify-center gap-2 pt-1">
                   {onAddActiveTo3DSpace && (
@@ -562,7 +707,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                       type="button"
                       data-testid="empty-add-active-3d-btn"
                       onClick={onAddActiveTo3DSpace}
-                      className="h-8 px-3 rounded bg-[#2563EB] hover:bg-[#3B82F6] text-white text-xs font-medium"
+                      className="h-8 px-3 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium"
                     >
                       Add Selected Drawing to 3D
                     </button>
@@ -570,7 +715,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowAllSceneLayers(true)}
-                    className="h-8 px-3 rounded bg-[#2E303A] hover:bg-[#3C3F4D] text-[#E4E4E7] text-xs"
+                    className="h-8 px-3 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-xs"
                   >
                     Show All Layers
                   </button>
@@ -580,29 +725,30 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
           )}
 
           {/* Subtle Bottom-Left Orbit Help */}
-          <div className="pointer-events-none absolute bottom-2 left-2 px-2.5 py-1 rounded bg-black/50 border border-white/10 text-[10px] font-mono text-[#A1A1AA]">
-            Drag canvas to orbit 3D · Scroll to zoom · Frame {currentFrame}
+          <div className="pointer-events-none absolute bottom-2 left-2 px-2.5 py-1 rounded bg-[var(--bg-panel)]/85 border border-[var(--border-strong)] text-[10px] font-mono text-[var(--text-secondary)]">
+            Drag to orbit 3D · Scroll to zoom · Frame {currentFrame}
           </div>
         </div>
       </div>
 
-      {/* Right / Bottom 3D Transform (X/Y/Z) & 3D Effects / VFX Control Panel */}
+      {/* Right / Bottom 3D Transform, 3D Coloring & 3D VFX Panel */}
       <aside
-        aria-label="3D Transform and VFX Controls"
-        className="w-full lg:w-[300px] max-h-[45vh] lg:max-h-none bg-[#212228] border-t lg:border-t-0 lg:border-l border-[#141519] flex flex-col shrink-0 overflow-hidden"
+        aria-label="3D Transform, Coloring and VFX Controls"
+        className="w-full lg:w-[310px] max-h-[46vh] lg:max-h-none bg-[var(--bg-panel)] border-t lg:border-t-0 lg:border-l border-[var(--border-subtle)] flex flex-col shrink-0 overflow-hidden"
       >
         {/* 3D Object Selector Strip */}
-        <div className="p-2.5 border-b border-[#2D2F38] space-y-1.5 shrink-0">
+        <div className="p-2.5 border-b border-[var(--border-subtle)] space-y-1.5 shrink-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF]">
+            <span className="text-[10px] font-semibold tracking-wide text-[var(--text-muted)]">
               3D Drawing Object
             </span>
             {selected3DLayer && (
               <button
                 type="button"
+                disabled={isLocked}
                 data-testid="3d-record-keyframe-btn"
                 onClick={() => onRecord3DKeyframe(selected3DLayer.id)}
-                className="h-6 px-2 rounded bg-[#D97706] hover:bg-[#F59E0B] text-black text-[10px] font-semibold"
+                className="h-6 px-2 rounded bg-[#D97706] hover:bg-[#F59E0B] text-white text-[10px] font-semibold disabled:opacity-40"
               >
                 Record 3D KF
               </button>
@@ -610,157 +756,162 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
           </div>
           {visible3DLayers.length > 0 ? (
             <div className="flex items-center gap-1.5">
-              <select
-                aria-label="Select 3D Drawing"
-                data-testid="3d-layer-select"
+              <StudioSelect
+                ariaLabel="Select 3D Drawing"
+                testId="3d-layer-select"
                 value={selected3DLayer?.id || ''}
-                onChange={(e) => onSelectLayer(e.target.value)}
-                className="flex-1 min-w-0 h-7 px-2 rounded bg-[#15161B] border border-[#383B47] text-xs text-white outline-none"
-              >
-                {visible3DLayers.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.name}
-                  </option>
-                ))}
-              </select>
-              {selected3DLayer?.in3DSpace && onRemoveFrom3DSpace && (
+                options={visible3DLayers.map((l) => ({
+                  value: l.id,
+                  label: l.locked ? `${l.name} (Locked)` : l.name,
+                }))}
+                onChange={(val) => onSelectLayer(val)}
+                className="flex-1 min-w-0"
+              />
+              {selected3DLayer?.in3DSpace && onReturnToFlat2D && (
                 <button
                   type="button"
-                  onClick={() => onRemoveFrom3DSpace(selected3DLayer.id)}
-                  title="Remove from 3D Space list"
-                  className="h-7 px-2 rounded bg-[#2B2D36] hover:bg-[#DC2626]/30 text-[10px] text-[#FCA5A5] shrink-0"
+                  disabled={isLocked}
+                  data-testid="3d-return-flat-2d-btn"
+                  onClick={() => onReturnToFlat2D(selected3DLayer.id)}
+                  title="Return this drawing to normal flat 2D canvas"
+                  className="h-7 px-2 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[10px] text-[var(--text-primary)] shrink-0 disabled:opacity-40"
                 >
-                  Remove
+                  To 2D Flat
                 </button>
               )}
             </div>
           ) : (
-            <div className="text-[11px] text-[#71717A]">No active 3D drawing selected</div>
+            <div className="text-[11px] text-[var(--text-muted)]">No active 3D drawing selected</div>
+          )}
+
+          {isLocked && (
+            <div className="text-[10px] text-[#F59E0B] font-medium">
+              Layer is locked — unlock in Timeline to modify.
+            </div>
           )}
         </div>
 
-        {/* Sub-Tabs: 3D Sliders (X/Y/Z) vs 3D Effects & VFX */}
-        <div className="grid grid-cols-2 bg-[#1A1B20] border-b border-[#2D2F38] shrink-0">
-          <button
-            type="button"
-            data-testid="3d-tab-transform"
-            onClick={() => setPanelTab('transform')}
-            className={`h-8 text-[11px] font-medium border-b-2 transition-colors ${
-              panelTab === 'transform'
-                ? 'border-[#3B82F6] text-white bg-[#23242C]'
-                : 'border-transparent text-[#9CA3AF] hover:text-white'
-            }`}
-          >
-            3D Move / Rot / Scale
-          </button>
-          <button
-            type="button"
-            data-testid="3d-tab-vfx"
-            onClick={() => setPanelTab('vfx')}
-            className={`h-8 text-[11px] font-medium border-b-2 transition-colors ${
-              panelTab === 'vfx'
-                ? 'border-[#38BDF8] text-white bg-[#23242C]'
-                : 'border-transparent text-[#9CA3AF] hover:text-white'
-            }`}
-          >
-            3D Effects & VFX
-          </button>
+        {/* 3 Clean Sub-Tabs: Transform (X/Y/Z) | 3D Color & Fill | 3D Effects & VFX */}
+        <div className="grid grid-cols-3 bg-[var(--bg-input)] border-b border-[var(--border-subtle)] shrink-0">
+          {(
+            [
+              { id: 'transform', label: 'X / Y / Z' },
+              { id: 'color', label: '3D Color' },
+              { id: 'vfx', label: '3D VFX' },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              data-testid={`3d-tab-${t.id}`}
+              onClick={() => setPanelTab(t.id)}
+              className={`h-8 text-[11px] font-medium border-b-2 transition-colors ${
+                panelTab === t.id
+                  ? 'border-[var(--accent)] text-[var(--text-primary)] bg-[var(--bg-panel)]'
+                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
 
-        {/* Scrollable Sliders Body */}
+        {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
           {!selected3DLayer || !activeT ? (
-            <div className="text-center text-[11px] text-[#71717A] py-6">
-              Add a selected drawing to 3D Space to adjust X, Y, Z sliders and 3D VFX.
+            <div className="text-center text-[11px] text-[var(--text-muted)] py-6">
+              Add a selected drawing to 3D Space to adjust X, Y, Z sliders, 3D color fill, and VFX.
             </div>
           ) : panelTab === 'transform' ? (
             <>
               {/* MOVE X / Y / Z */}
-              <div className="p-2.5 rounded-lg bg-[#1A1B21] border border-[#2F313C] space-y-2">
+              <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#93C5FD]">
+                  <span className="text-[10px] font-semibold tracking-wide text-[var(--accent)]">
                     Move (X / Y / Z)
                   </span>
                   <button
                     type="button"
+                    disabled={isLocked}
                     onClick={() =>
                       onUpdateLayer3DTransform(selected3DLayer.id, { x: 0, y: 0, z: 0 })
                     }
-                    className="text-[10px] text-[#9CA3AF] hover:text-white"
+                    className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-40"
                   >
                     Reset Pos
                   </button>
                 </div>
 
-                <label className="block space-y-0.5">
+                <div className="space-y-0.5">
                   <div className="flex justify-between text-[10px]">
-                    <span className="text-[#F87171]">Move X</span>
-                    <span className="font-mono text-[#E4E4E7]">{Math.round(activeT.x)} px</span>
+                    <span className="text-[#EF4444] font-medium">Move X</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                      {Math.round(activeT.x)} px
+                    </span>
                   </div>
-                  <input
-                    type="range"
-                    data-testid="3d-move-x"
-                    aria-label="3D Move X"
+                  <StudioSlider
+                    testId="3d-move-x"
+                    ariaLabel="3D Move X"
                     min={-600}
                     max={600}
                     step={1}
+                    disabled={isLocked}
+                    accentColor="#EF4444"
                     value={Math.round(activeT.x)}
-                    onChange={(e) =>
-                      onUpdateLayer3DTransform(selected3DLayer.id, { x: Number(e.target.value) })
-                    }
-                    className="studio-slider w-full"
+                    onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { x: v })}
                   />
-                </label>
+                </div>
 
-                <label className="block space-y-0.5">
+                <div className="space-y-0.5">
                   <div className="flex justify-between text-[10px]">
-                    <span className="text-[#4ADE80]">Move Y</span>
-                    <span className="font-mono text-[#E4E4E7]">{Math.round(activeT.y)} px</span>
+                    <span className="text-[#16A34A] font-medium">Move Y</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                      {Math.round(activeT.y)} px
+                    </span>
                   </div>
-                  <input
-                    type="range"
-                    data-testid="3d-move-y"
-                    aria-label="3D Move Y"
+                  <StudioSlider
+                    testId="3d-move-y"
+                    ariaLabel="3D Move Y"
                     min={-400}
                     max={400}
                     step={1}
+                    disabled={isLocked}
+                    accentColor="#16A34A"
                     value={Math.round(activeT.y)}
-                    onChange={(e) =>
-                      onUpdateLayer3DTransform(selected3DLayer.id, { y: Number(e.target.value) })
-                    }
-                    className="studio-slider w-full"
+                    onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { y: v })}
                   />
-                </label>
+                </div>
 
-                <label className="block space-y-0.5">
+                <div className="space-y-0.5">
                   <div className="flex justify-between text-[10px]">
-                    <span className="text-[#38BDF8]">Move Z (Depth)</span>
-                    <span className="font-mono text-[#E4E4E7]">{Math.round(activeT.z || 0)}</span>
+                    <span className="text-[#0284C7] font-medium">Move Z (Depth)</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                      {Math.round(activeT.z || 0)}
+                    </span>
                   </div>
-                  <input
-                    type="range"
-                    data-testid="3d-move-z"
-                    aria-label="3D Move Z"
+                  <StudioSlider
+                    testId="3d-move-z"
+                    ariaLabel="3D Move Z"
                     min={-500}
                     max={700}
                     step={2}
+                    disabled={isLocked}
+                    accentColor="#0284C7"
                     value={Math.round(activeT.z || 0)}
-                    onChange={(e) =>
-                      onUpdateLayer3DTransform(selected3DLayer.id, { z: Number(e.target.value) })
-                    }
-                    className="studio-slider w-full"
+                    onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { z: v })}
                   />
-                </label>
+                </div>
               </div>
 
               {/* ROTATE X / Y / Z */}
-              <div className="p-2.5 rounded-lg bg-[#1A1B21] border border-[#2F313C] space-y-2">
+              <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#FCD34D]">
+                  <span className="text-[10px] font-semibold tracking-wide text-[#D97706]">
                     Rotate (X / Y / Z)
                   </span>
                   <button
                     type="button"
+                    disabled={isLocked}
                     onClick={() =>
                       onUpdateLayer3DTransform(selected3DLayer.id, {
                         rotateX: 0,
@@ -768,93 +919,82 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                         rotation: 0,
                       })
                     }
-                    className="text-[10px] text-[#9CA3AF] hover:text-white"
+                    className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-40"
                   >
                     Reset Rot
                   </button>
                 </div>
 
-                <label className="block space-y-0.5">
+                <div className="space-y-0.5">
                   <div className="flex justify-between text-[10px]">
-                    <span className="text-[#F87171]">Rotate X (Pitch)</span>
-                    <span className="font-mono text-[#E4E4E7]">
+                    <span className="text-[#EF4444] font-medium">Rotate X (Pitch)</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
                       {Math.round(activeT.rotateX || 0)}°
                     </span>
                   </div>
-                  <input
-                    type="range"
-                    data-testid="3d-rot-x"
-                    aria-label="3D Rotate X"
+                  <StudioSlider
+                    testId="3d-rot-x"
+                    ariaLabel="3D Rotate X"
                     min={-180}
                     max={180}
                     step={1}
+                    disabled={isLocked}
+                    accentColor="#EF4444"
                     value={Math.round(activeT.rotateX || 0)}
-                    onChange={(e) =>
-                      onUpdateLayer3DTransform(selected3DLayer.id, {
-                        rotateX: Number(e.target.value),
-                      })
-                    }
-                    className="studio-slider w-full"
+                    onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { rotateX: v })}
                   />
-                </label>
+                </div>
 
-                <label className="block space-y-0.5">
+                <div className="space-y-0.5">
                   <div className="flex justify-between text-[10px]">
-                    <span className="text-[#4ADE80]">Rotate Y (Yaw)</span>
-                    <span className="font-mono text-[#E4E4E7]">
+                    <span className="text-[#16A34A] font-medium">Rotate Y (Yaw)</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
                       {Math.round(activeT.rotateY || 0)}°
                     </span>
                   </div>
-                  <input
-                    type="range"
-                    data-testid="3d-rot-y"
-                    aria-label="3D Rotate Y"
+                  <StudioSlider
+                    testId="3d-rot-y"
+                    ariaLabel="3D Rotate Y"
                     min={-180}
                     max={180}
                     step={1}
+                    disabled={isLocked}
+                    accentColor="#16A34A"
                     value={Math.round(activeT.rotateY || 0)}
-                    onChange={(e) =>
-                      onUpdateLayer3DTransform(selected3DLayer.id, {
-                        rotateY: Number(e.target.value),
-                      })
-                    }
-                    className="studio-slider w-full"
+                    onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { rotateY: v })}
                   />
-                </label>
+                </div>
 
-                <label className="block space-y-0.5">
+                <div className="space-y-0.5">
                   <div className="flex justify-between text-[10px]">
-                    <span className="text-[#38BDF8]">Rotate Z (Roll)</span>
-                    <span className="font-mono text-[#E4E4E7]">
+                    <span className="text-[#0284C7] font-medium">Rotate Z (Roll)</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
                       {Math.round(activeT.rotation || 0)}°
                     </span>
                   </div>
-                  <input
-                    type="range"
-                    data-testid="3d-rot-z"
-                    aria-label="3D Rotate Z"
+                  <StudioSlider
+                    testId="3d-rot-z"
+                    ariaLabel="3D Rotate Z"
                     min={-180}
                     max={180}
                     step={1}
+                    disabled={isLocked}
+                    accentColor="#0284C7"
                     value={Math.round(activeT.rotation || 0)}
-                    onChange={(e) =>
-                      onUpdateLayer3DTransform(selected3DLayer.id, {
-                        rotation: Number(e.target.value),
-                      })
-                    }
-                    className="studio-slider w-full"
+                    onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { rotation: v })}
                   />
-                </label>
+                </div>
               </div>
 
               {/* SCALE X / Y / Z */}
-              <div className="p-2.5 rounded-lg bg-[#1A1B21] border border-[#2F313C] space-y-2">
+              <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-[#86EFAC]">
+                  <span className="text-[10px] font-semibold tracking-wide text-[#16A34A]">
                     Scale (X / Y / Z)
                   </span>
                   <button
                     type="button"
+                    disabled={isLocked}
                     onClick={() =>
                       onUpdateLayer3DTransform(selected3DLayer.id, {
                         scaleX: 1,
@@ -862,105 +1002,136 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                         scaleZ: 1,
                       })
                     }
-                    className="text-[10px] text-[#9CA3AF] hover:text-white"
+                    className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-40"
                   >
                     Reset Scale
                   </button>
                 </div>
 
-                <label className="block space-y-0.5">
+                <div className="space-y-0.5">
                   <div className="flex justify-between text-[10px]">
-                    <span className="text-[#F87171]">Scale X</span>
-                    <span className="font-mono text-[#E4E4E7]">
+                    <span className="text-[#EF4444] font-medium">Scale X</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
                       {Number(activeT.scaleX).toFixed(2)}x
                     </span>
                   </div>
-                  <input
-                    type="range"
-                    data-testid="3d-scale-x"
-                    aria-label="3D Scale X"
+                  <StudioSlider
+                    testId="3d-scale-x"
+                    ariaLabel="3D Scale X"
                     min={10}
                     max={300}
                     step={1}
+                    disabled={isLocked}
+                    accentColor="#EF4444"
                     value={Math.round(activeT.scaleX * 100)}
-                    onChange={(e) =>
-                      onUpdateLayer3DTransform(selected3DLayer.id, {
-                        scaleX: Number(e.target.value) / 100,
-                      })
-                    }
-                    className="studio-slider w-full"
+                    onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { scaleX: v / 100 })}
                   />
-                </label>
+                </div>
 
-                <label className="block space-y-0.5">
+                <div className="space-y-0.5">
                   <div className="flex justify-between text-[10px]">
-                    <span className="text-[#4ADE80]">Scale Y</span>
-                    <span className="font-mono text-[#E4E4E7]">
+                    <span className="text-[#16A34A] font-medium">Scale Y</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
                       {Number(activeT.scaleY).toFixed(2)}x
                     </span>
                   </div>
-                  <input
-                    type="range"
-                    data-testid="3d-scale-y"
-                    aria-label="3D Scale Y"
+                  <StudioSlider
+                    testId="3d-scale-y"
+                    ariaLabel="3D Scale Y"
                     min={10}
                     max={300}
                     step={1}
+                    disabled={isLocked}
+                    accentColor="#16A34A"
                     value={Math.round(activeT.scaleY * 100)}
-                    onChange={(e) =>
-                      onUpdateLayer3DTransform(selected3DLayer.id, {
-                        scaleY: Number(e.target.value) / 100,
-                      })
-                    }
-                    className="studio-slider w-full"
+                    onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { scaleY: v / 100 })}
                   />
-                </label>
+                </div>
 
-                <label className="block space-y-0.5">
+                <div className="space-y-0.5">
                   <div className="flex justify-between text-[10px]">
-                    <span className="text-[#38BDF8]">Scale Z (3D Depth)</span>
-                    <span className="font-mono text-[#E4E4E7]">
+                    <span className="text-[#0284C7] font-medium">Scale Z (3D Depth)</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
                       {Number(activeT.scaleZ ?? 1).toFixed(2)}x
                     </span>
                   </div>
-                  <input
-                    type="range"
-                    data-testid="3d-scale-z"
-                    aria-label="3D Scale Z"
+                  <StudioSlider
+                    testId="3d-scale-z"
+                    ariaLabel="3D Scale Z"
                     min={10}
                     max={300}
                     step={1}
+                    disabled={isLocked}
+                    accentColor="#0284C7"
                     value={Math.round((activeT.scaleZ ?? 1) * 100)}
-                    onChange={(e) =>
-                      onUpdateLayer3DTransform(selected3DLayer.id, {
-                        scaleZ: Number(e.target.value) / 100,
-                      })
-                    }
-                    className="studio-slider w-full"
+                    onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { scaleZ: v / 100 })}
                   />
-                </label>
+                </div>
               </div>
             </>
+          ) : panelTab === 'color' ? (
+            /* === 3D SURFACE COLORING & CLOSED-GAP SOLID FILL TAB === */
+            <div className="space-y-3">
+              <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2.5">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-[var(--text-primary)]">
+                    3D Surface Color &amp; Closed-Gap Fill
+                  </div>
+                  <p className="text-[10px] text-[var(--text-muted)]">
+                    Pick any color on the wheel to fill closed or near-closed gaps solid inside 3D Space with zero hollow seams or empty boxes.
+                  </p>
+                </div>
+
+                <StudioColorWheel
+                  testId="3d-color-wheel"
+                  value={fillColor3D}
+                  onChange={setFillColor3D}
+                  size={164}
+                />
+
+                <div className="grid grid-cols-1 gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={isLocked || selected3DLayer.type !== 'drawing'}
+                    data-testid="3d-fill-closed-gaps-btn"
+                    onClick={() => onColorFill3DLayer(selected3DLayer.id, fillColor3D, true)}
+                    className="h-8 px-3 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold disabled:opacity-40"
+                  >
+                    Fill Closed Gaps &amp; Color 3D Object
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isLocked || selected3DLayer.type !== 'drawing'}
+                    onClick={() => onColorFill3DLayer(selected3DLayer.id, fillColor3D, false)}
+                    className="h-7 px-3 rounded bg-[var(--bg-input)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[11px] font-medium disabled:opacity-40"
+                  >
+                    Add New Interior Color Layer
+                  </button>
+                </div>
+              </div>
+            </div>
           ) : (
             /* === 3D EFFECTS & VFX TAB === */
             <div className="space-y-3">
-              <div className="flex items-center justify-between p-2.5 rounded-lg bg-[#1A1B21] border border-[#2F313C]">
-                <span className="text-xs font-medium text-white">Enable 3D Effects & VFX</span>
-                <input
-                  type="checkbox"
-                  data-testid="3d-vfx-enable-toggle"
+              <div className="flex items-center justify-between p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                <span className="text-xs font-medium text-[var(--text-primary)]">
+                  Enable 3D Effects &amp; VFX
+                </span>
+                <StudioToggle
+                  testId="3d-vfx-enable-toggle"
+                  ariaLabel="Enable 3D Effects and VFX"
+                  disabled={isLocked}
                   checked={activeVfx.enabled}
-                  onChange={(e) =>
-                    onUpdateLayer3DVfx(selected3DLayer.id, { enabled: e.target.checked })
+                  onChange={(checked) =>
+                    onUpdateLayer3DVfx(selected3DLayer.id, { enabled: checked })
                   }
-                  className="accent-[#3B82F6] w-4 h-4 cursor-pointer"
                 />
               </div>
 
               {/* VFX Particle Presets */}
-              <div className="p-2.5 rounded-lg bg-[#1A1B21] border border-[#2F313C] space-y-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF]">
-                  3D VFX Particle Preset
+              <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
+                <span className="text-[10px] font-semibold tracking-wide text-[var(--text-muted)]">
+                  3D Particle Preset
                 </span>
                 <div className="grid grid-cols-3 gap-1.5">
                   {VFX_PRESETS.map((p) => {
@@ -969,6 +1140,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                       <button
                         key={p.id}
                         type="button"
+                        disabled={isLocked}
                         data-testid={`3d-vfx-preset-${p.id}`}
                         onClick={() =>
                           onUpdateLayer3DVfx(selected3DLayer.id, {
@@ -976,10 +1148,10 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                             preset: p.id,
                           })
                         }
-                        className={`h-7 rounded text-[11px] border transition-colors ${
+                        className={`h-7 rounded text-[11px] border transition-colors disabled:opacity-40 ${
                           isCur
-                            ? 'bg-[#2563EB] border-[#60A5FA] text-white font-semibold'
-                            : 'bg-[#262832] border-[#383B47] text-[#D4D4D8] hover:text-white'
+                            ? 'bg-[var(--accent)] border-[var(--accent)] text-white font-semibold'
+                            : 'bg-[var(--bg-input)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         }`}
                       >
                         {p.label}
@@ -989,197 +1161,181 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                 </div>
 
                 {activeVfx.preset !== 'none' && (
-                  <label className="block space-y-0.5 pt-1">
-                    <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                  <div className="space-y-0.5 pt-1">
+                    <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
                       <span>Particle Density</span>
-                      <span className="font-mono text-[#E4E4E7]">{activeVfx.particleCount}</span>
+                      <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                        {activeVfx.particleCount}
+                      </span>
                     </div>
-                    <input
-                      type="range"
-                      aria-label="3D Particle Density"
+                    <StudioSlider
+                      ariaLabel="3D Particle Density"
                       min={0}
                       max={120}
+                      disabled={isLocked}
                       value={activeVfx.particleCount}
-                      onChange={(e) =>
+                      onChange={(v) =>
                         onUpdateLayer3DVfx(selected3DLayer.id, {
                           enabled: true,
-                          particleCount: Number(e.target.value),
+                          particleCount: v,
                         })
                       }
-                      className="studio-slider w-full"
                     />
-                  </label>
+                  </div>
                 )}
               </div>
 
               {/* 3D Extrude, Glow, Lighting, Shadow, Fog, Chromatic */}
-              <div className="p-2.5 rounded-lg bg-[#1A1B21] border border-[#2F313C] space-y-2.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#9CA3AF]">
-                  3D Depth & Lighting FX
+              <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2.5">
+                <span className="text-[10px] font-semibold tracking-wide text-[var(--text-muted)]">
+                  3D Depth &amp; Lighting FX
                 </span>
 
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[10px] text-[#A1A1AA]">
-                    <span>3D Extrude Thickness</span>
-                    <span className="font-mono text-[#E4E4E7]">{activeVfx.extrudeDepth}</span>
+                <div className="space-y-0.5">
+                  <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
+                    <span>3D Solid Extrude Thickness</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                      {activeVfx.extrudeDepth}
+                    </span>
                   </div>
-                  <input
-                    type="range"
-                    data-testid="3d-vfx-extrude"
-                    aria-label="3D Extrude Depth"
+                  <StudioSlider
+                    testId="3d-vfx-extrude"
+                    ariaLabel="3D Extrude Depth"
                     min={0}
                     max={40}
+                    disabled={isLocked}
                     value={activeVfx.extrudeDepth}
-                    onChange={(e) =>
+                    onChange={(v) =>
                       onUpdateLayer3DVfx(selected3DLayer.id, {
                         enabled: true,
-                        extrudeDepth: Number(e.target.value),
+                        extrudeDepth: v,
                       })
                     }
-                    className="studio-slider w-full"
-                  />
-                </label>
-
-                <div className="flex items-center gap-2">
-                  <label className="flex-1 space-y-0.5">
-                    <div className="flex justify-between text-[10px] text-[#A1A1AA]">
-                      <span>Rim Glow / Bloom</span>
-                      <span className="font-mono text-[#E4E4E7]">{activeVfx.glowIntensity}</span>
-                    </div>
-                    <input
-                      type="range"
-                      data-testid="3d-vfx-glow"
-                      aria-label="3D Rim Glow"
-                      min={0}
-                      max={100}
-                      value={activeVfx.glowIntensity}
-                      onChange={(e) =>
-                        onUpdateLayer3DVfx(selected3DLayer.id, {
-                          enabled: true,
-                          glowIntensity: Number(e.target.value),
-                        })
-                      }
-                      className="studio-slider w-full"
-                    />
-                  </label>
-                  <input
-                    type="color"
-                    aria-label="3D Glow Color"
-                    value={activeVfx.glowColor}
-                    onChange={(e) =>
-                      onUpdateLayer3DVfx(selected3DLayer.id, {
-                        enabled: true,
-                        glowColor: e.target.value,
-                      })
-                    }
-                    className="w-7 h-7 rounded bg-transparent border border-[#3F3F46] cursor-pointer shrink-0"
                   />
                 </div>
 
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[10px] text-[#A1A1AA]">
-                    <span>Volumetric Light Intensity</span>
-                    <span className="font-mono text-[#E4E4E7]">{activeVfx.lightIntensity}%</span>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 space-y-0.5">
+                    <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
+                      <span>Rim Glow / Bloom</span>
+                      <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                        {activeVfx.glowIntensity}
+                      </span>
+                    </div>
+                    <StudioSlider
+                      testId="3d-vfx-glow"
+                      ariaLabel="3D Rim Glow"
+                      min={0}
+                      max={100}
+                      disabled={isLocked}
+                      value={activeVfx.glowIntensity}
+                      onChange={(v) =>
+                        onUpdateLayer3DVfx(selected3DLayer.id, {
+                          enabled: true,
+                          glowIntensity: v,
+                        })
+                      }
+                    />
                   </div>
-                  <input
-                    type="range"
-                    aria-label="3D Light Intensity"
-                    min={0}
-                    max={100}
-                    value={activeVfx.lightIntensity}
-                    onChange={(e) =>
+                  <StudioColorButton
+                    ariaLabel="3D Glow Color"
+                    value={activeVfx.glowColor}
+                    onChange={(hex) =>
                       onUpdateLayer3DVfx(selected3DLayer.id, {
                         enabled: true,
-                        lightIntensity: Number(e.target.value),
+                        glowColor: hex,
                       })
                     }
-                    className="studio-slider w-full"
                   />
-                </label>
+                </div>
 
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[10px] text-[#A1A1AA]">
-                    <span>Light Angle</span>
-                    <span className="font-mono text-[#E4E4E7]">{activeVfx.lightAngle}°</span>
+                <div className="space-y-0.5">
+                  <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
+                    <span>Volumetric Light Intensity</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                      {activeVfx.lightIntensity}%
+                    </span>
                   </div>
-                  <input
-                    type="range"
-                    aria-label="3D Light Angle"
+                  <StudioSlider
+                    ariaLabel="3D Light Intensity"
+                    min={0}
+                    max={100}
+                    disabled={isLocked}
+                    value={activeVfx.lightIntensity}
+                    onChange={(v) =>
+                      onUpdateLayer3DVfx(selected3DLayer.id, {
+                        enabled: true,
+                        lightIntensity: v,
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="space-y-0.5">
+                  <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
+                    <span>Light Angle</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                      {activeVfx.lightAngle}°
+                    </span>
+                  </div>
+                  <StudioSlider
+                    ariaLabel="3D Light Angle"
                     min={-180}
                     max={180}
+                    disabled={isLocked}
                     value={activeVfx.lightAngle}
-                    onChange={(e) =>
+                    onChange={(v) =>
                       onUpdateLayer3DVfx(selected3DLayer.id, {
                         enabled: true,
-                        lightAngle: Number(e.target.value),
+                        lightAngle: v,
                       })
                     }
-                    className="studio-slider w-full"
                   />
-                </label>
+                </div>
 
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                <div className="space-y-0.5">
+                  <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
                     <span>3D Ground Shadow</span>
-                    <span className="font-mono text-[#E4E4E7]">{activeVfx.shadowDepth}</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                      {activeVfx.shadowDepth}%
+                    </span>
                   </div>
-                  <input
-                    type="range"
-                    aria-label="3D Ground Shadow"
-                    min={0}
-                    max={60}
-                    value={activeVfx.shadowDepth}
-                    onChange={(e) =>
-                      onUpdateLayer3DVfx(selected3DLayer.id, {
-                        enabled: true,
-                        shadowDepth: Number(e.target.value),
-                      })
-                    }
-                    className="studio-slider w-full"
-                  />
-                </label>
-
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[10px] text-[#A1A1AA]">
-                    <span>Atmospheric Depth Fog</span>
-                    <span className="font-mono text-[#E4E4E7]">{activeVfx.fogDensity}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="3D Fog Density"
+                  <StudioSlider
+                    ariaLabel="3D Ground Shadow"
                     min={0}
                     max={100}
-                    value={activeVfx.fogDensity}
-                    onChange={(e) =>
+                    disabled={isLocked}
+                    value={activeVfx.shadowDepth}
+                    onChange={(v) =>
                       onUpdateLayer3DVfx(selected3DLayer.id, {
                         enabled: true,
-                        fogDensity: Number(e.target.value),
+                        shadowDepth: v,
                       })
                     }
-                    className="studio-slider w-full"
                   />
-                </label>
+                </div>
 
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[10px] text-[#A1A1AA]">
+                <div className="space-y-0.5">
+                  <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
                     <span>Chromatic Split</span>
-                    <span className="font-mono text-[#E4E4E7]">{activeVfx.chromaticAberration}px</span>
+                    <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                      {activeVfx.chromaticAberration}
+                    </span>
                   </div>
-                  <input
-                    type="range"
-                    aria-label="3D Chromatic Aberration"
+                  <StudioSlider
+                    ariaLabel="3D Chromatic Split"
                     min={0}
-                    max={20}
+                    max={25}
+                    disabled={isLocked}
                     value={activeVfx.chromaticAberration}
-                    onChange={(e) =>
+                    onChange={(v) =>
                       onUpdateLayer3DVfx(selected3DLayer.id, {
                         enabled: true,
-                        chromaticAberration: Number(e.target.value),
+                        chromaticAberration: v,
                       })
                     }
-                    className="studio-slider w-full"
                   />
-                </label>
+                </div>
               </div>
             </div>
           )}

@@ -85,9 +85,11 @@ import {
   WorkspaceView,
 } from './engine/types';
 import {
+  buildClosedGapFillStrokes,
   DEFAULT_3D_VFX,
   extractSelectedDrawingFor3DSpace,
   mergeLassoSelectedIntoSingleObject,
+  returnLayerToFlat2D,
 } from './engine/vfxAndObjects';
 
 type MobileSheet = null | 'tools' | 'tool' | 'colour' | 'timeline' | 'layer' | 'proStudio';
@@ -127,6 +129,25 @@ export default function App() {
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportProgress, setExportProgress] = useState<number | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    if (typeof window === 'undefined') return 'dark';
+    try {
+      return window.localStorage.getItem('toonse_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+    }
+    try {
+      window.localStorage.setItem('toonse_theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
 
   const [selectedStrokeIds, setSelectedStrokeIds] = useState<string[]>([]);
   const [selectedBoneId, setSelectedBoneId] = useState<string | null>(null);
@@ -305,13 +326,18 @@ export default function App() {
     [scene.layers, activeLayerId]
   );
 
+  const activeColorHex = useMemo(
+    () => scene.palette.find((p) => p.id === toolConfig.activeColorId)?.color ?? '#3B82F6',
+    [scene.palette, toolConfig.activeColorId]
+  );
+
   // Ensure drawing cell exists on (layerId, frame) and apply mutation
   const handleCommitDrawingMutation = useCallback(
     (layerId: string, frame: number, mutator: (cell: DrawingCell) => DrawingCell) => {
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((layer) => {
-          if (layer.id !== layerId || layer.type !== 'drawing') return layer;
+          if (layer.id !== layerId || layer.type !== 'drawing' || layer.locked) return layer;
           let cellId = getExposedDrawingId(layer, frame);
           let drawings = { ...layer.drawings };
           let exposures = { ...layer.exposures };
@@ -347,7 +373,7 @@ export default function App() {
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((layer) => {
-          if (layer.id !== layerId) return layer;
+          if (layer.id !== layerId || layer.locked) return layer;
           const evaluated = evaluateLayerStateAtFrame(layer.keyframes, frame);
           const patch = updater(evaluated.transform, evaluated.boneAngles);
           const nextTransform: Transform2D = {
@@ -384,11 +410,11 @@ export default function App() {
   );
 
   const handleInsertKeyframe = useCallback(() => {
-    if (!activeLayer) return;
+    if (!activeLayer || activeLayer.locked) return;
     commitSceneChange((prev) => ({
       ...prev,
       layers: prev.layers.map((layer) => {
-        if (layer.id !== activeLayer.id) return layer;
+        if (layer.id !== activeLayer.id || layer.locked) return layer;
         if (layer.keyframes.some((k) => k.frame === currentFrame)) return layer;
         const evalState = evaluateLayerStateAtFrame(layer.keyframes, currentFrame);
         return {
@@ -409,11 +435,11 @@ export default function App() {
   }, [activeLayer, commitSceneChange, currentFrame, showToast]);
 
   const handleToggleStopMotionKeyframe = useCallback(() => {
-    if (!activeLayer) return;
+    if (!activeLayer || activeLayer.locked) return;
     commitSceneChange((prev) => ({
       ...prev,
       layers: prev.layers.map((layer) => {
-        if (layer.id !== activeLayer.id) return layer;
+        if (layer.id !== activeLayer.id || layer.locked) return layer;
         const idx = layer.keyframes.findIndex((k) => k.frame === currentFrame);
         const evalState = evaluateLayerStateAtFrame(layer.keyframes, currentFrame);
         const nextKfs = [...layer.keyframes];
@@ -439,11 +465,11 @@ export default function App() {
   }, [activeLayer, commitSceneChange, currentFrame, showToast]);
 
   const handleToggleShapeTween = useCallback(() => {
-    if (!activeLayer || activeLayer.type !== 'drawing') return;
+    if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked) return;
     commitSceneChange((prev) => ({
       ...prev,
       layers: prev.layers.map((layer) => {
-        if (layer.id !== activeLayer.id) return layer;
+        if (layer.id !== activeLayer.id || layer.locked) return layer;
         const idx = layer.keyframes.findIndex((k) => k.frame === currentFrame);
         const evalState = evaluateLayerStateAtFrame(layer.keyframes, currentFrame);
         const nextKfs = [...layer.keyframes];
@@ -479,7 +505,7 @@ export default function App() {
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((layer) => {
-          if (layer.id !== layerId) return layer;
+          if (layer.id !== layerId || layer.locked) return layer;
           const evaluated = evaluateLayerStateAtFrame(layer.keyframes, frame);
           const idx = layer.keyframes.findIndex((k) => k.frame === frame);
           const nextKfs = [...layer.keyframes];
@@ -508,7 +534,7 @@ export default function App() {
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((layer) => {
-          if (layer.id !== layerId || (layer.type !== 'drawing' && layer.type !== 'image')) return layer;
+          if (layer.id !== layerId || layer.locked || (layer.type !== 'drawing' && layer.type !== 'image')) return layer;
           const cellId = getExposedDrawingId(layer, currentFrame);
           const cell = cellId ? layer.drawings[cellId] : undefined;
           const allStrokes = cell
@@ -591,7 +617,7 @@ export default function App() {
   const handlePlaceRigBone = useCallback(
     (layerId: string, bone: BoneNode, selStrokeIds: string[]) => {
       const targetLayer = scene.layers.find((l) => l.id === layerId);
-      if (!targetLayer) return;
+      if (!targetLayer || targetLayer.locked) return;
 
       // Helper to verify adding parentId won't create a cycle
       const isAncestor = (candidateAncestorId: string, childId: string): boolean => {
@@ -785,8 +811,8 @@ export default function App() {
 
   // === ONE-TAP COLOR FILL TO CLOSED/GAPPED SHAPE ===
   const handleOneTapFillSelected = useCallback(() => {
-    if (!activeLayer || activeLayer.type !== 'drawing') {
-      showToast('Select a Drawing layer to fill');
+    if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked) {
+      showToast(activeLayer?.locked ? 'Layer is locked' : 'Select a Drawing layer to fill');
       return;
     }
     const cellId = getExposedDrawingId(activeLayer, currentFrame);
@@ -872,8 +898,33 @@ export default function App() {
     [commitSceneChange]
   );
 
+  const handleRenameDrawingCell = useCallback(
+    (layerId: string, drawingId: string, name: string) => {
+      const clean = name.trim();
+      if (!clean) return;
+      commitSceneChange(
+        (prev) => ({
+          ...prev,
+          layers: prev.layers.map((l) => {
+            if (l.id !== layerId || !l.drawings[drawingId]) return l;
+            return {
+              ...l,
+              drawings: {
+                ...l.drawings,
+                [drawingId]: { ...l.drawings[drawingId], name: clean },
+              },
+            };
+          }),
+        }),
+        false
+      );
+      showToast(`Renamed drawing to "${clean}"`);
+    },
+    [commitSceneChange, showToast]
+  );
+
   const handleResetLayerTransform = useCallback(() => {
-    if (!activeLayer) return;
+    if (!activeLayer || activeLayer.locked) return;
     handleUpdateLayerKeyframe(activeLayer.id, currentFrame, (prevT) => ({
       transform: {
         x: 0,
@@ -900,7 +951,7 @@ export default function App() {
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((l) =>
-          l.id === layerId
+          l.id === layerId && !l.locked
             ? { ...l, deformerMode: 'puppetWarp', puppetPins: [...(l.puppetPins ?? []), pin] }
             : l
         ),
@@ -911,11 +962,11 @@ export default function App() {
 
   const handleResetLayerDeformerPose = useCallback(
     (kind: 'curve' | 'envelope' | 'mesh' | 'puppet') => {
-      if (!activeLayer) return;
+      if (!activeLayer || activeLayer.locked) return;
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((l) => {
-          if (l.id !== activeLayer.id) return l;
+          if (l.id !== activeLayer.id || l.locked) return l;
           return {
             ...l,
             keyframes: l.keyframes.map((k) => {
@@ -935,11 +986,11 @@ export default function App() {
 
   const handleRemoveLayerDeformer = useCallback(
     (kind: 'curve' | 'envelope' | 'mesh' | 'puppet') => {
-      if (!activeLayer) return;
+      if (!activeLayer || activeLayer.locked) return;
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((l) => {
-          if (l.id !== activeLayer.id) return l;
+          if (l.id !== activeLayer.id || l.locked) return l;
           if (kind === 'curve') return { ...l, curveDeformer: null };
           if (kind === 'envelope') return { ...l, envelopeDeformer: null };
           if (kind === 'mesh') return { ...l, meshWarp: null };
@@ -953,12 +1004,12 @@ export default function App() {
 
   const handleApplyBreakdownPose = useCallback(
     (biasWeight: number) => {
-      if (!activeLayer) return;
+      if (!activeLayer || activeLayer.locked) return;
       const breakdownKf = computeBreakdownKeyframe(activeLayer.keyframes, currentFrame, biasWeight);
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((l) => {
-          if (l.id !== activeLayer.id) return l;
+          if (l.id !== activeLayer.id || l.locked) return l;
           const filtered = l.keyframes.filter((k) => k.frame !== currentFrame);
           return {
             ...l,
@@ -987,11 +1038,11 @@ export default function App() {
   }, []);
 
   const handleCreateBlankDrawing = useCallback(() => {
-    if (!activeLayer || activeLayer.type !== 'drawing') return;
+    if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked) return;
     commitSceneChange((prev) => ({
       ...prev,
       layers: prev.layers.map((layer) => {
-        if (layer.id !== activeLayer.id) return layer;
+        if (layer.id !== activeLayer.id || layer.locked) return layer;
         const nextNum = Object.keys(layer.drawings).length + 1;
         const id = String(nextNum);
         const newCell: DrawingCell = {
@@ -1010,11 +1061,11 @@ export default function App() {
   }, [activeLayer, commitSceneChange, currentFrame, showToast]);
 
   const handleDuplicateDrawing = useCallback(() => {
-    if (!activeLayer || activeLayer.type !== 'drawing') return;
+    if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked) return;
     commitSceneChange((prev) => ({
       ...prev,
       layers: prev.layers.map((layer) => {
-        if (layer.id !== activeLayer.id) return layer;
+        if (layer.id !== activeLayer.id || layer.locked) return layer;
         const srcId = getExposedDrawingId(layer, currentFrame);
         const srcCell = srcId ? layer.drawings[srcId] : undefined;
         const nextId = String(Object.keys(layer.drawings).length + 1);
@@ -1035,11 +1086,11 @@ export default function App() {
   }, [activeLayer, commitSceneChange, currentFrame, showToast]);
 
   const handleExtendExposure = useCallback(() => {
-    if (!activeLayer || activeLayer.type !== 'drawing') return;
+    if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked) return;
     commitSceneChange((prev) => ({
       ...prev,
       layers: prev.layers.map((layer) => {
-        if (layer.id !== activeLayer.id) return layer;
+        if (layer.id !== activeLayer.id || layer.locked) return layer;
         // Find latest exposed drawing before currentFrame
         let sourceId: string | null = null;
         for (let f = currentFrame; f >= 1; f--) {
@@ -1061,7 +1112,7 @@ export default function App() {
   }, [activeLayer, commitSceneChange, currentFrame, showToast]);
 
   const handleCreateColourArtFromLineArt = useCallback(() => {
-    if (!activeLayer || activeLayer.type !== 'drawing') return;
+    if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked) return;
     handleCommitDrawingMutation(activeLayer.id, currentFrame, (cell) => {
       const gapLines: VectorStroke[] = cell.art.line
         .filter((s) => s.kind !== 'fill' && s.kind !== 'text')
@@ -1229,7 +1280,7 @@ export default function App() {
 
   // Selected strokes actions
   const handleDeleteSelectedStrokes = useCallback(() => {
-    if (!activeLayer || activeLayer.type !== 'drawing' || selectedStrokeIds.length === 0) return;
+    if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked || selectedStrokeIds.length === 0) return;
     handleCommitDrawingMutation(activeLayer.id, currentFrame, (cell) => ({
       ...cell,
       art: {
@@ -1244,7 +1295,7 @@ export default function App() {
   }, [activeLayer, currentFrame, handleCommitDrawingMutation, selectedStrokeIds, showToast, toolConfig.activeSubLayer]);
 
   const handleDuplicateSelectedStrokes = useCallback(() => {
-    if (!activeLayer || activeLayer.type !== 'drawing' || selectedStrokeIds.length === 0) return;
+    if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked || selectedStrokeIds.length === 0) return;
     const newIds: string[] = [];
     handleCommitDrawingMutation(activeLayer.id, currentFrame, (cell) => {
       const sub = cell.art[toolConfig.activeSubLayer];
@@ -1280,7 +1331,7 @@ export default function App() {
     (layerId: string, imageDataUrl: string) => {
       commitSceneChange((prev) => ({
         ...prev,
-        layers: prev.layers.map((l) => (l.id === layerId ? { ...l, imageDataUrl } : l)),
+        layers: prev.layers.map((l) => (l.id === layerId && !l.locked ? { ...l, imageDataUrl } : l)),
       }));
     },
     [commitSceneChange]
@@ -1290,7 +1341,7 @@ export default function App() {
     (layerId: string, freezeUrl: string | null) => {
       setScene((prev) => ({
         ...prev,
-        layers: prev.layers.map((l) => (l.id === layerId ? { ...l, freezeMaskDataUrl: freezeUrl } : l)),
+        layers: prev.layers.map((l) => (l.id === layerId && !l.locked ? { ...l, freezeMaskDataUrl: freezeUrl } : l)),
       }));
     },
     []
@@ -1699,7 +1750,7 @@ export default function App() {
       setScene((prev) => ({
         ...prev,
         layers: prev.layers.map((l) =>
-          l.id === layerId
+          l.id === layerId && !l.locked
             ? {
                 ...l,
                 vfx3D: { ...DEFAULT_3D_VFX, ...(l.vfx3D || {}), ...patch },
@@ -1709,6 +1760,117 @@ export default function App() {
       }));
     },
     []
+  );
+
+  const handleColorFill3DLayer = useCallback(
+    (layerId: string, hexColor: string, recolorExistingFills: boolean) => {
+      const target = scene.layers.find((l) => l.id === layerId);
+      if (!target || target.type !== 'drawing') {
+        showToast('Select a 3D drawing layer to fill and color');
+        return;
+      }
+      if (target.locked) {
+        showToast('Layer is locked — unlock to color');
+        return;
+      }
+      const cellId = getExposedDrawingId(target, currentFrame);
+      const cell = cellId ? target.drawings[cellId] : undefined;
+      if (!cell || !cellId) {
+        showToast('No drawing on current frame to fill');
+        return;
+      }
+
+      const outlineStrokes = [
+        ...cell.art.underlay,
+        ...cell.art.line,
+        ...cell.art.overlay,
+      ].filter((s) => s.kind !== 'fill' && s.kind !== 'text');
+
+      let generatedFills = buildClosedGapFillStrokes(
+        outlineStrokes,
+        hexColor,
+        toolConfig.activeColorId
+      );
+
+      // Fallback to raster-assisted vector flood fill when outline is composed of separate strokes
+      if (generatedFills.length === 0) {
+        const bounds = getStrokesBounds(outlineStrokes);
+        if (bounds) {
+          const paletteMap = new Map<string, ColourPot>(scene.palette.map((p) => [p.id, p]));
+          const candidates: Point2D[] = [
+            { x: bounds.cx, y: bounds.cy },
+            { x: bounds.cx + bounds.width * 0.14, y: bounds.cy },
+            { x: bounds.cx - bounds.width * 0.14, y: bounds.cy },
+            { x: bounds.cx, y: bounds.cy + bounds.height * 0.14 },
+            { x: bounds.cx, y: bounds.cy - bounds.height * 0.14 },
+          ];
+          for (const pt of candidates) {
+            const flood = computeVectorPaintFill({
+              sceneWidth: scene.width,
+              sceneHeight: scene.height,
+              clickPoint: pt,
+              drawing: cell,
+              paletteMap,
+              fillColorId: toolConfig.activeColorId,
+              closeGapLevel: 'large',
+              includeLineArt: true,
+              activeSubLayer: 'colour',
+            });
+            if (flood) {
+              generatedFills = [{ ...flood, id: `fill3d_${Date.now().toString(36)}`, customColor: hexColor }];
+              break;
+            }
+          }
+        }
+      }
+
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== layerId || l.locked || !l.drawings[cellId]) return l;
+          const prevCell = l.drawings[cellId];
+          const recolor = (arr: VectorStroke[]) =>
+            recolorExistingFills
+              ? arr.map((s) => (s.kind === 'fill' ? { ...s, customColor: hexColor } : s))
+              : arr;
+
+          const baseColour = recolor(
+            prevCell.art.colour.filter((s) => !s.id.startsWith('fill3d_'))
+          );
+          return {
+            ...l,
+            drawings: {
+              ...l.drawings,
+              [cellId]: {
+                ...prevCell,
+                art: {
+                  overlay: recolor(prevCell.art.overlay),
+                  line: recolor(prevCell.art.line),
+                  underlay: recolor(prevCell.art.underlay),
+                  colour: [...baseColour, ...generatedFills],
+                },
+              },
+            },
+          };
+        }),
+      }));
+
+      showToast(
+        generatedFills.length > 0
+          ? `Filled ${generatedFills.length} closed region${generatedFills.length > 1 ? 's' : ''} & colored 3D object`
+          : `Updated 3D object fill color to ${hexColor.toUpperCase()}`
+      );
+    },
+    [commitSceneChange, currentFrame, scene.height, scene.layers, scene.palette, scene.width, showToast, toolConfig.activeColorId]
+  );
+
+  const handleReturnToFlat2D = useCallback(
+    (layerId: string) => {
+      commitSceneChange((prev) => returnLayerToFlat2D(prev, layerId));
+      setWorkspaceView('drawing');
+      showToast('Returned object to Flat 2D Drawing view');
+    },
+    [commitSceneChange, showToast]
   );
 
   const handleRemoveFrom3DSpace = useCallback(
@@ -1848,7 +2010,7 @@ export default function App() {
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((layer) => {
-          if (layer.id !== lid) return layer;
+          if (layer.id !== lid || layer.locked) return layer;
           const cellId = getExposedDrawingId(layer, currentFrame);
           const cell = cellId ? layer.drawings[cellId] : undefined;
           const strokes = cell ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay] : [];
@@ -1884,7 +2046,7 @@ export default function App() {
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((layer) => {
-          if (layer.id !== layerId) return layer;
+          if (layer.id !== layerId || layer.locked) return layer;
           const evaluated = evaluateLayerStateAtFrame(layer.keyframes, frame);
           const idx = layer.keyframes.findIndex((k) => k.frame === frame);
           const nextKfs = [...layer.keyframes];
@@ -2117,7 +2279,7 @@ export default function App() {
 
   const handleAddGradientFillStroke = useCallback(
     (start: Point2D, end: Point2D) => {
-      if (!activeLayer || activeLayer.type !== 'drawing') return;
+      if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked) return;
       const startPot = scene.palette.find((p) => p.id === toolConfig.activeColorId);
       const gradId = `pot_grad_${Date.now().toString(36)}`;
       const angleDeg = Math.round((Math.atan2(end.y - start.y, end.x - start.x) * 180) / Math.PI);
@@ -2458,6 +2620,7 @@ export default function App() {
       setSelectedStrokeIds([]);
     },
     onRenameLayer: handleRenameLayer,
+    onRenameDrawingCell: handleRenameDrawingCell,
     onDuplicateLayer: handleDuplicateLayer,
     onDeleteLayer: (layerId: string) => {
       commitSceneChange((prev) => ({
@@ -2482,23 +2645,23 @@ export default function App() {
     onDuplicateSelectedStrokes: handleDuplicateSelectedStrokes,
     onDeleteSelectedStrokes: handleDeleteSelectedStrokes,
     onUpdateLayerTransform: (patch: Partial<Transform2D>) => {
-      if (!activeLayer) return;
+      if (!activeLayer || activeLayer.locked) return;
       const safePatch = activeLayer.rigLocked ? { ...patch, x: 0, y: 0 } : patch;
       handleUpdateLayerKeyframe(activeLayer.id, currentFrame, () => ({ transform: safePatch }));
     },
     onUpdateLayerBlendMode: (blendMode: BlendMode) => {
-      if (!activeLayer) return;
+      if (!activeLayer || activeLayer.locked) return;
       commitSceneChange((prev) => ({
         ...prev,
-        layers: prev.layers.map((l) => (l.id === activeLayer.id ? { ...l, blendMode } : l)),
+        layers: prev.layers.map((l) => (l.id === activeLayer.id && !l.locked ? { ...l, blendMode } : l)),
       }));
     },
     onUpdateLayerEasing: (easing: EasingCurve) => {
-      if (!activeLayer) return;
+      if (!activeLayer || activeLayer.locked) return;
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((l) => {
-          if (l.id !== activeLayer.id) return l;
+          if (l.id !== activeLayer.id || l.locked) return l;
           const idx = l.keyframes.findIndex((k) => k.frame === currentFrame);
           const nextKfs = [...l.keyframes];
           if (idx >= 0) {
@@ -2518,34 +2681,34 @@ export default function App() {
       }));
     },
     onUpdateLayerEffect: (effect: LayerEffectConfig) => {
-      if (!activeLayer) return;
+      if (!activeLayer || activeLayer.locked) return;
       commitSceneChange((prev) => ({
         ...prev,
-        layers: prev.layers.map((l) => (l.id === activeLayer.id ? { ...l, effect } : l)),
+        layers: prev.layers.map((l) => (l.id === activeLayer.id && !l.locked ? { ...l, effect } : l)),
       }));
     },
     onDeleteBone: (boneId: string) => {
-      if (!activeLayer) return;
+      if (!activeLayer || activeLayer.locked) return;
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((l) =>
-          l.id === activeLayer.id
+          l.id === activeLayer.id && !l.locked
             ? { ...l, bones: l.bones.filter((b) => b.id !== boneId) }
             : l
         ),
       }));
     },
     onUpdateBoneAngle: (boneId: string, angle: number) => {
-      if (!activeLayer) return;
+      if (!activeLayer || activeLayer.locked) return;
       handleUpdateLayerKeyframe(activeLayer.id, currentFrame, (_t, prevBones) => ({
         boneAngles: { ...prevBones, [boneId]: angle },
       }));
     },
     onSetLayerDeformerMode: (mode: DeformerType) => {
-      if (!activeLayer) return;
+      if (!activeLayer || activeLayer.locked) return;
       commitSceneChange((prev) => ({
         ...prev,
-        layers: prev.layers.map((l) => (l.id === activeLayer.id ? { ...l, deformerMode: mode } : l)),
+        layers: prev.layers.map((l) => (l.id === activeLayer.id && !l.locked ? { ...l, deformerMode: mode } : l)),
       }));
       showToast(`Switched deformer mode to ${mode}`);
     },
@@ -2556,11 +2719,11 @@ export default function App() {
     onToggleShapeTween: handleToggleShapeTween,
     onUpdateMasterController: handleUpdateMasterController,
     onSubstituteDrawing: (drawingId: string) => {
-      if (!activeLayer || activeLayer.type !== 'drawing') return;
+      if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked) return;
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((l) =>
-          l.id === activeLayer.id
+          l.id === activeLayer.id && !l.locked
             ? { ...l, exposures: { ...l.exposures, [currentFrame]: drawingId } }
             : l
         ),
@@ -2569,8 +2732,8 @@ export default function App() {
     onDuplicateDrawing: handleDuplicateDrawing,
     onCreateBlankDrawing: handleCreateBlankDrawing,
     onStampTemplate: (tpl: LibraryTemplate) => {
-      if (!activeLayer || activeLayer.type !== 'drawing') {
-        showToast('Select a Drawing layer to insert library artwork');
+      if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked) {
+        showToast(activeLayer?.locked ? 'Layer is locked' : 'Select a Drawing layer to insert library artwork');
         return;
       }
       handleCommitDrawingMutation(activeLayer.id, currentFrame, (cell) => {
@@ -2659,11 +2822,24 @@ export default function App() {
         layers: prev.layers.map((l) => (l.id === layerId ? { ...l, visible: !l.visible } : l)),
       }));
     },
+    onRenameLayer: handleRenameLayer,
     onToggleLayerLock: (layerId: string) => {
+      const target = scene.layers.find((l) => l.id === layerId);
+      const willLock = target ? !target.locked : true;
       commitSceneChange((prev) => ({
         ...prev,
         layers: prev.layers.map((l) => (l.id === layerId ? { ...l, locked: !l.locked } : l)),
       }));
+      if (willLock && layerId === activeLayerId) {
+        setSelectedStrokeIds([]);
+        setSelectedBoneId(null);
+        setActiveSelectionPolygon([]);
+        setActiveSelectionMask(null);
+        setActiveSelectionMaskUrl(null);
+      }
+      if (target) {
+        showToast(willLock ? `Locked "${target.name}"` : `Unlocked "${target.name}"`);
+      }
     },
     onToggleLayerSolo: (layerId: string) => {
       commitSceneChange((prev) => ({
@@ -2685,7 +2861,8 @@ export default function App() {
       data-frame={currentFrame}
       data-tool={toolConfig.activeTool}
       data-view={workspaceView}
-      className="h-[100dvh] w-screen bg-[#232326] text-[#E4E4E7] flex flex-col overflow-hidden"
+      data-theme={theme}
+      className="h-[100dvh] w-screen bg-[var(--bg-app)] text-[var(--text-primary)] flex flex-col overflow-hidden"
     >
       {/* Top Studio Bar */}
       <TopBar
@@ -2695,6 +2872,8 @@ export default function App() {
         canUndo={historyPast.length > 0}
         canRedo={historyFuture.length > 0}
         exportProgress={exportProgress}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         onChangeView={setWorkspaceView}
         onTogglePlay={() => setIsPlaying((p) => !p)}
         onUndo={handleUndo}
@@ -2764,6 +2943,7 @@ export default function App() {
               toolConfig={toolConfig}
               viewSettings={viewSettings}
               onionSkin={onionSkin}
+              theme={theme}
               selectedStrokeIds={selectedStrokeIds}
               selectedBoneId={selectedBoneId}
               onSelectStrokes={setSelectedStrokeIds}
@@ -2780,7 +2960,7 @@ export default function App() {
                 commitSceneChange((prev) => ({
                   ...prev,
                   layers: prev.layers.map((l) =>
-                    l.id === layerId ? { ...l, bones: [...l.bones, bone] } : l
+                    l.id === layerId && !l.locked ? { ...l, bones: [...l.bones, bone] } : l
                   ),
                 }));
               }}
@@ -2819,17 +2999,20 @@ export default function App() {
               scene={scene}
               currentFrame={currentFrame}
               activeLayerId={activeLayerId}
+              theme={theme}
+              activeColorHex={activeColorHex}
               onSelectLayer={setActiveLayerId}
               onUpdateLayer3DTransform={(layerId, patch) =>
                 handleUpdateLayerKeyframe(layerId, currentFrame, () => ({ transform: patch }))
               }
               onUpdateLayer3DVfx={handleUpdateLayer3DVfx}
+              onColorFill3DLayer={handleColorFill3DLayer}
+              onReturnToFlat2D={handleReturnToFlat2D}
               onRecord3DKeyframe={(layerId) => {
                 handleUpdateLayerKeyframe(layerId, currentFrame, () => ({ transform: {} }));
                 showToast(`Recorded 3D keyframe at Frame ${currentFrame}`);
               }}
               onAddActiveTo3DSpace={handleAddSelectedTo3DSpace}
-              onRemoveFrom3DSpace={handleRemoveFrom3DSpace}
               onBackToCamera={() => setWorkspaceView('camera')}
             />
           )}
@@ -2965,7 +3148,7 @@ export default function App() {
                 commitSceneChange((prev) => ({
                   ...prev,
                   layers: prev.layers.map((l) => {
-                    if (l.id !== layerId) return l;
+                    if (l.id !== layerId || l.locked) return l;
                     const clean = drawingId.trim();
                     const nextExp = { ...l.exposures };
                     const nextDrawings = { ...l.drawings };
@@ -2993,7 +3176,7 @@ export default function App() {
             <div
               role="status"
               aria-live="polite"
-              className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 z-30 px-3 py-1.5 rounded-md bg-[#18181B]/95 border border-[#3F3F46] text-xs text-[#F4F4F5] shadow-lg max-w-[calc(100%-24px)] truncate text-center"
+              className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 z-30 px-3 py-1.5 rounded-md bg-[var(--bg-elevated)]/95 border border-[var(--border-strong)] text-xs text-[var(--text-primary)] shadow-lg max-w-[calc(100%-24px)] truncate text-center"
             >
               {statusToast}
             </div>
@@ -3015,6 +3198,8 @@ export default function App() {
               onChangeToolConfig={(patch) => setToolConfig((c) => ({ ...c, ...patch }))}
               onSelectTool={(t) => setToolConfig((c) => ({ ...c, activeTool: t }))}
               onSelectLayer={timelineProps.onSelectLayer}
+              onRenameLayer={handleRenameLayer}
+              onToggleLayerLock={timelineProps.onToggleLayerLock}
               onAddDrawingLayer={handleAddDrawingLayer}
               onImportPngLayer={handleImportPngLayer}
               onAddAdjustmentLayer={handleAddAdjustmentLayer}
@@ -3067,7 +3252,7 @@ export default function App() {
       {/* === ANDROID MOBILE BOTTOM THUMB BAR (< 768px) === */}
       <nav
         aria-label="Mobile Studio Dock"
-        className="md:hidden h-[52px] bg-[#202024] border-t border-[#141416] grid grid-cols-5 items-center shrink-0 z-30 px-1"
+        className="md:hidden h-[52px] bg-[var(--bg-toolbar)] border-t border-[var(--border-subtle)] grid grid-cols-5 items-center shrink-0 z-30 px-1"
       >
         {(
           [
@@ -3093,7 +3278,7 @@ export default function App() {
               aria-label={`Open ${item.label} panel`}
               aria-expanded={isOpen}
               className={`min-h-[44px] rounded-md flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors ${
-                isOpen ? 'bg-[#3B82F6]/20 text-[#60A5FA]' : 'text-[#A1A1AA] active:text-white'
+                isOpen ? 'bg-[var(--accent-blue)]/20 text-[var(--accent-blue)]' : 'text-[var(--text-secondary)] active:text-[var(--text-primary)]'
               }`}
             >
               <Icon className="w-4 h-4 shrink-0" />
@@ -3114,12 +3299,12 @@ export default function App() {
           <div
             role="dialog"
             aria-label="Mobile Studio Drawer"
-            className="h-[58dvh] bg-[#262629] border-t border-[#42424A] rounded-t-2xl shadow-2xl flex flex-col overflow-hidden"
+            className="h-[58dvh] bg-[var(--bg-panel)] border-t border-[var(--border-strong)] rounded-t-2xl shadow-2xl flex flex-col overflow-hidden"
           >
-            <div className="px-4 pt-2 pb-2 bg-[#222226] border-b border-[#34343B] flex flex-col gap-1.5 shrink-0">
-              <div className="w-10 h-1 rounded-full bg-[#52525B] mx-auto" aria-hidden="true" />
+            <div className="px-4 pt-2 pb-2 bg-[var(--bg-panel-alt)] border-b border-[var(--border-subtle)] flex flex-col gap-1.5 shrink-0">
+              <div className="w-10 h-1 rounded-full bg-[var(--border-strong)] mx-auto" aria-hidden="true" />
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-white capitalize">
+                <span className="text-xs font-semibold text-[var(--text-primary)] capitalize">
                   {mobileSheet === 'tool'
                     ? 'Tool Properties'
                     : mobileSheet === 'proStudio'
@@ -3130,7 +3315,7 @@ export default function App() {
                   type="button"
                   onClick={() => setMobileSheet(null)}
                   aria-label="Close drawer"
-                  className="w-8 h-8 rounded-md hover:bg-[#35353C] flex items-center justify-center text-[#D4D4D8]"
+                  className="w-8 h-8 rounded-md hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-secondary)]"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -3168,6 +3353,8 @@ export default function App() {
                     setMobileSheet(null);
                   }}
                   onSelectLayer={timelineProps.onSelectLayer}
+                  onRenameLayer={handleRenameLayer}
+                  onToggleLayerLock={timelineProps.onToggleLayerLock}
                   onAddDrawingLayer={handleAddDrawingLayer}
                   onImportPngLayer={handleImportPngLayer}
                   onAddAdjustmentLayer={handleAddAdjustmentLayer}

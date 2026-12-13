@@ -109,21 +109,20 @@ export const NodeView: React.FC<NodeViewProps> = ({
       onPointerDown={handleBgPointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      className="relative flex-1 min-w-0 min-h-0 bg-[#232327] overflow-hidden select-none"
+      className="relative flex-1 min-w-0 min-h-0 bg-[var(--bg-app)] overflow-hidden select-none"
       style={{
-        backgroundImage:
-          'radial-gradient(circle, rgba(161,161,170,0.16) 1px, transparent 1px)',
+        backgroundImage: 'radial-gradient(circle, rgba(148,163,184,0.22) 1px, transparent 1px)',
         backgroundSize: '20px 20px',
         backgroundPosition: `${pan.x}px ${pan.y}px`,
       }}
     >
       {/* Node View Top Action Strip */}
-      <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-1.5 bg-[#2A2A2F]/95 border border-[#3F3F46] rounded-md px-2 py-1.5">
-        <span className="text-xs font-semibold text-[#E4E4E7] mr-1">Node View</span>
+      <div className="absolute top-3 left-3 z-20 flex flex-wrap items-center gap-1.5 bg-[var(--bg-panel)]/95 border border-[var(--border-strong)] rounded-md px-2 py-1.5 shadow-sm">
+        <span className="text-xs font-semibold text-[var(--text-primary)] mr-1">Node View</span>
         <button
           type="button"
           onClick={onAddDrawingLayer}
-          className="h-7 px-2 rounded bg-[#35353C] hover:bg-[#44444E] text-xs text-[#E4E4E7] flex items-center gap-1"
+          className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs text-[var(--text-primary)] flex items-center gap-1"
         >
           <Plus className="w-3.5 h-3.5 text-[#3B82F6]" />
           <span>Drawing</span>
@@ -131,7 +130,7 @@ export const NodeView: React.FC<NodeViewProps> = ({
         <button
           type="button"
           onClick={onAddPegForLayer}
-          className="h-7 px-2 rounded bg-[#35353C] hover:bg-[#44444E] text-xs text-[#E4E4E7] flex items-center gap-1"
+          className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs text-[var(--text-primary)] flex items-center gap-1"
         >
           <GitBranch className="w-3.5 h-3.5 text-[#22C55E]" />
           <span>Peg</span>
@@ -139,7 +138,7 @@ export const NodeView: React.FC<NodeViewProps> = ({
         <button
           type="button"
           onClick={() => onToggleEffectOnLayer(activeLayerId)}
-          className="h-7 px-2 rounded bg-[#35353C] hover:bg-[#44444E] text-xs text-[#E4E4E7] flex items-center gap-1"
+          className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs text-[var(--text-primary)] flex items-center gap-1"
         >
           <SlidersHorizontal className="w-3.5 h-3.5 text-[#A855F7]" />
           <span>Toggle FX</span>
@@ -185,7 +184,7 @@ export const NodeView: React.FC<NodeViewProps> = ({
           })}
         </svg>
 
-        {/* Layer Nodes (Pegs, Drawings, Camera, Audio) */}
+        {/* Layer Nodes */}
         {scene.layers.map((layer) => {
           const isSelected = layer.id === activeLayerId;
           const accent =
@@ -221,13 +220,12 @@ export const NodeView: React.FC<NodeViewProps> = ({
               }}
               className={`absolute rounded-md border flex items-center justify-between px-2.5 cursor-grab active:cursor-grabbing shadow-md transition-colors ${
                 isSelected
-                  ? 'bg-[#343B4C] border-[#60A5FA]'
+                  ? 'bg-[var(--accent)]/15 border-[var(--accent)]'
                   : layer.visible
-                    ? 'bg-[#2E2E34] border-[#45454E] hover:border-[#6B6B76]'
-                    : 'bg-[#242428] border-[#383840] opacity-55'
+                    ? 'bg-[var(--bg-panel)] border-[var(--border-strong)] hover:border-[var(--accent)]/60'
+                    : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] opacity-55'
               }`}
             >
-              {/* Input Port (top center) */}
               <button
                 type="button"
                 aria-label={`Connect to ${layer.name} input`}
@@ -238,15 +236,12 @@ export const NodeView: React.FC<NodeViewProps> = ({
                 className={`absolute -top-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border transition-transform ${
                   connectingFrom
                     ? 'bg-[#F59E0B] border-white scale-110'
-                    : 'bg-[#232327] border-[#94A3B8] hover:bg-[#3B82F6]'
+                    : 'bg-[var(--bg-surface)] border-[#94A3B8] hover:bg-[#3B82F6]'
                 }`}
               />
 
               <div className="flex items-center gap-1.5 min-w-0">
-                <span
-                  className="w-2 h-5 rounded-xs shrink-0"
-                  style={{ backgroundColor: accent }}
-                />
+                <span className="w-2 h-5 rounded-xs shrink-0" style={{ backgroundColor: accent }} />
                 {layer.type === 'peg' ? (
                   <GitBranch className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />
                 ) : layer.type === 'camera' ? (
@@ -255,8 +250,8 @@ export const NodeView: React.FC<NodeViewProps> = ({
                   <Layers className="w-3.5 h-3.5 text-[#3B82F6] shrink-0" />
                 )}
                 <div className="min-w-0">
-                  <div className="text-[11px] font-semibold text-white truncate">{layer.name}</div>
-                  <div className="text-[9px] text-[#A1A1AA] truncate">
+                  <div className="text-[11px] font-semibold text-[var(--text-primary)] truncate">{layer.name}</div>
+                  <div className="text-[9px] text-[var(--text-muted)] truncate">
                     {layer.bones.length > 0
                       ? `Rig (${layer.bones.length}b)`
                       : layer.effect?.enabled
@@ -273,12 +268,11 @@ export const NodeView: React.FC<NodeViewProps> = ({
                   e.stopPropagation();
                   onToggleLayerVisible(layer.id);
                 }}
-                className="w-6 h-6 rounded hover:bg-[#3F3F48] flex items-center justify-center text-[#D4D4D8] shrink-0"
+                className="w-6 h-6 rounded hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-secondary)] shrink-0"
               >
                 {layer.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
               </button>
 
-              {/* Output Port (bottom center) */}
               <button
                 type="button"
                 aria-label={`Start cable from ${layer.name} output`}
@@ -289,14 +283,14 @@ export const NodeView: React.FC<NodeViewProps> = ({
                 className={`absolute -bottom-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border ${
                   connectingFrom === layer.id
                     ? 'bg-[#3B82F6] border-white'
-                    : 'bg-[#232327] border-[#94A3B8] hover:bg-[#22C55E]'
+                    : 'bg-[var(--bg-surface)] border-[#94A3B8] hover:bg-[#22C55E]'
                 }`}
               />
             </div>
           );
         })}
 
-        {/* System Nodes: Composite, Display, Write */}
+        {/* System Nodes */}
         {scene.systemNodes.map((sys) => {
           const isComposite = sys.kind === 'composite';
           return (
@@ -320,7 +314,7 @@ export const NodeView: React.FC<NodeViewProps> = ({
                   initPos: { ...sys.pos },
                 };
               }}
-              className="absolute rounded-md border bg-[#2A2636] border-[#7C3AED]/70 px-3 flex items-center justify-between cursor-grab active:cursor-grabbing shadow-md"
+              className="absolute rounded-md border bg-[var(--bg-panel)] border-[#7C3AED]/70 px-3 flex items-center justify-between cursor-grab active:cursor-grabbing shadow-md"
             >
               <button
                 type="button"
@@ -332,7 +326,7 @@ export const NodeView: React.FC<NodeViewProps> = ({
                 className={`absolute -top-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full border ${
                   connectingFrom
                     ? 'bg-[#F59E0B] border-white'
-                    : 'bg-[#232327] border-[#A78BFA] hover:bg-[#A855F7]'
+                    : 'bg-[var(--bg-surface)] border-[#A78BFA] hover:bg-[#A855F7]'
                 }`}
               />
               <div className="flex items-center gap-2">
@@ -343,7 +337,7 @@ export const NodeView: React.FC<NodeViewProps> = ({
                 ) : (
                   <Unlink2 className="w-3.5 h-3.5 text-[#F472B6]" />
                 )}
-                <span className="text-xs font-semibold text-[#F4F4F5]">{sys.name}</span>
+                <span className="text-xs font-semibold text-[var(--text-primary)]">{sys.name}</span>
               </div>
               {isComposite && (
                 <button
@@ -353,7 +347,7 @@ export const NodeView: React.FC<NodeViewProps> = ({
                     e.stopPropagation();
                     handleOutputClick(sys.id);
                   }}
-                  className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-[#232327] border border-[#A78BFA] hover:bg-[#22C55E]"
+                  className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-[var(--bg-surface)] border border-[#A78BFA] hover:bg-[#22C55E]"
                 />
               )}
             </div>

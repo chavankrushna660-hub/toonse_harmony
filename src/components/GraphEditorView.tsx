@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Activity, Diamond } from 'lucide-react';
 import { evaluateLayerStateAtFrame } from '../engine/math';
 import { AnimationScene, EasingCurve, StudioLayer, Transform2D } from '../engine/types';
+import { StudioSelect, StudioSlider } from './StudioControls';
 
 interface GraphEditorViewProps {
   scene: AnimationScene;
@@ -88,30 +89,31 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
     ? evaluateLayerStateAtFrame(activeLayer.keyframes, currentFrame).transform
     : null;
 
+  const layerOptions = scene.layers
+    .filter((l) => l.type !== 'audio')
+    .map((l) => ({ value: l.id, label: l.name }));
+
+  const isLocked = Boolean(activeLayer?.locked);
+
   return (
     <div
       data-testid="toonse-graph-editor"
-      className="flex-1 min-w-0 min-h-0 bg-[#1E1E22] flex flex-col overflow-hidden select-none"
+      className="flex-1 min-w-0 min-h-0 bg-[var(--bg-app)] flex flex-col overflow-hidden select-none"
     >
       {/* Top Bar */}
-      <div className="px-3 py-2 bg-[#26262B] border-b border-[#161618] flex flex-wrap items-center justify-between gap-2">
+      <div className="px-3 py-2 bg-[var(--bg-panel)] border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Activity className="w-4 h-4 text-[#F59E0B]" />
-          <span className="text-xs font-semibold text-white">Function & Motion Graph Editor</span>
-          <select
-            aria-label="Graph Editor Layer"
-            value={activeLayer?.id ?? ''}
-            onChange={(e) => onSelectLayer(e.target.value)}
-            className="h-7 px-2 rounded bg-[#1B1B1E] border border-[#3F3F46] text-[11px] text-white"
-          >
-            {scene.layers
-              .filter((l) => l.type !== 'audio')
-              .map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name}
-                </option>
-              ))}
-          </select>
+          <span className="text-xs font-semibold text-[var(--text-primary)]">Function &amp; Motion Graph Editor</span>
+          <div className="w-40">
+            <StudioSelect
+              ariaLabel="Graph Editor Layer"
+              compact
+              value={activeLayer?.id ?? ''}
+              onChange={onSelectLayer}
+              options={layerOptions}
+            />
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1">
@@ -119,8 +121,9 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
             <button
               key={p.label}
               type="button"
+              disabled={isLocked}
               onClick={() => onUpdateLayerEasing(p.curve)}
-              className="h-7 px-2 rounded bg-[#1B1B1E] hover:bg-[#3B82F6] border border-[#34343B] text-[11px] text-[#E4E4E7] hover:text-white transition-colors"
+              className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] hover:text-white transition-colors disabled:opacity-45"
             >
               {p.label}
             </button>
@@ -128,8 +131,8 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
         </div>
       </div>
 
-      {/* Channel Filter Pills */}
-      <div className="px-3 py-1.5 bg-[#222227] border-b border-[#18181B] flex flex-wrap items-center gap-1.5">
+      {/* Channel Filter Buttons */}
+      <div className="px-3 py-1.5 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex flex-wrap items-center gap-1.5">
         {CHANNELS.map((ch) => {
           const active = enabledChannels.includes(ch.key);
           return (
@@ -147,14 +150,14 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
               }
               className={`h-6 px-2 rounded text-[11px] font-medium flex items-center gap-1.5 border ${
                 active
-                  ? 'bg-[#2E2E36] border-[#52525B] text-white'
-                  : 'bg-[#1B1B1F] border-[#2A2A30] text-[#71717A]'
+                  ? 'bg-[var(--bg-elevated)] border-[var(--border-strong)] text-[var(--text-primary)]'
+                  : 'bg-[var(--bg-panel)] border-[var(--border-subtle)] text-[var(--text-muted)]'
               }`}
             >
               <span className="w-2 h-2 rounded-full" style={{ backgroundColor: ch.color }} />
               <span>{ch.label}</span>
               {curEval && active && (
-                <span className="font-mono text-[10px] text-[#A1A1AA]">
+                <span className="font-mono text-[10px] text-[var(--text-muted)]">
                   {Math.round((curEval[ch.key] ?? 0) * 100) / 100}
                   {ch.unit}
                 </span>
@@ -168,7 +171,7 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
       <div className="flex-1 min-h-0 p-3 flex items-center justify-center overflow-auto">
         <svg
           viewBox={`0 0 ${W} ${H}`}
-          className="w-full h-full max-w-[980px] max-h-[420px] bg-[#17171A] rounded-lg border border-[#32323A]"
+          className="w-full h-full max-w-[980px] max-h-[420px] bg-[var(--bg-surface)] rounded-lg border border-[var(--border-strong)]"
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const sx = ((e.clientX - rect.left) / rect.width) * W;
@@ -177,21 +180,19 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
             onSetFrame(frame);
           }}
         >
-          {/* Horizontal Value Grid */}
           {[0, 0.25, 0.5, 0.75, 1].map((t) => {
             const y = padT + t * plotH;
             const v = maxVal - t * (maxVal - minVal);
             return (
               <g key={t}>
-                <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="#27272E" strokeWidth="1" />
-                <text x={padL - 6} y={y + 4} textAnchor="end" fill="#71717A" fontSize="10" fontFamily="monospace">
+                <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="var(--border-subtle)" strokeWidth="1" />
+                <text x={padL - 6} y={y + 4} textAnchor="end" fill="var(--text-muted)" fontSize="10" fontFamily="monospace">
                   {Math.round(v)}
                 </text>
               </g>
             );
           })}
 
-          {/* Vertical Frame Grid */}
           {Array.from({ length: scene.totalFrames }, (_, i) => i + 1).map((f) => {
             const x = frameToX(f);
             const major = f === 1 || f % 5 === 0 || f === scene.totalFrames;
@@ -202,11 +203,12 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
                   y1={padT}
                   x2={x}
                   y2={H - padB}
-                  stroke={major ? '#2D2D36' : '#202026'}
+                  stroke={major ? 'var(--border-strong)' : 'var(--border-subtle)'}
                   strokeWidth="1"
+                  opacity={major ? 0.8 : 0.4}
                 />
                 {major && (
-                  <text x={x} y={H - 10} textAnchor="middle" fill="#A1A1AA" fontSize="10" fontFamily="monospace">
+                  <text x={x} y={H - 10} textAnchor="middle" fill="var(--text-muted)" fontSize="10" fontFamily="monospace">
                     F{f}
                   </text>
                 )}
@@ -214,20 +216,18 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
             );
           })}
 
-          {/* Zero Baseline */}
           {minVal < 0 && maxVal > 0 && (
             <line
               x1={padL}
               y1={valToY(0)}
               x2={W - padR}
               y2={valToY(0)}
-              stroke="#3F3F46"
+              stroke="var(--text-muted)"
               strokeDasharray="4 4"
               strokeWidth="1"
             />
           )}
 
-          {/* Curves per enabled channel */}
           {enabledChannels.map((chKey) => {
             const meta = CHANNELS.find((c) => c.key === chKey)!;
             const pts = samples.map((s) => `${frameToX(s.frame).toFixed(1)},${valToY(s.transform[chKey] ?? 0).toFixed(1)}`).join(' ');
@@ -253,7 +253,6 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
             );
           })}
 
-          {/* Playhead */}
           <line
             x1={frameToX(currentFrame)}
             y1={padT}
@@ -267,55 +266,57 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
 
       {/* Bottom Live Channel Sliders for Current Frame */}
       {curEval && (
-        <div className="px-3 py-2 bg-[#25252A] border-t border-[#161618] flex flex-wrap items-center gap-4 text-[11px]">
+        <div className="px-3 py-2 bg-[var(--bg-panel)] border-t border-[var(--border-subtle)] flex flex-wrap items-center gap-4 text-[11px]">
           <div className="flex items-center gap-1.5 text-[#F59E0B] font-mono">
             <Diamond className="w-3.5 h-3.5" />
             <span>Frame {currentFrame}</span>
           </div>
-          <label className="flex items-center gap-2">
-            <span className="text-[#EF4444]">X</span>
-            <input
-              type="range"
+          <div className="w-32">
+            <StudioSlider
+              label="X"
+              value={Math.round(curEval.x)}
               min={-500}
               max={500}
-              value={Math.round(curEval.x)}
-              onChange={(e) => onUpdateLayerTransform({ x: Number(e.target.value) })}
-              className="studio-slider w-20"
+              disabled={isLocked}
+              accentColor="#EF4444"
+              onChange={(v) => onUpdateLayerTransform({ x: v })}
             />
-          </label>
-          <label className="flex items-center gap-2">
-            <span className="text-[#22C55E]">Y</span>
-            <input
-              type="range"
+          </div>
+          <div className="w-32">
+            <StudioSlider
+              label="Y"
+              value={Math.round(curEval.y)}
               min={-400}
               max={400}
-              value={Math.round(curEval.y)}
-              onChange={(e) => onUpdateLayerTransform({ y: Number(e.target.value) })}
-              className="studio-slider w-20"
+              disabled={isLocked}
+              accentColor="#22C55E"
+              onChange={(v) => onUpdateLayerTransform({ y: v })}
             />
-          </label>
-          <label className="flex items-center gap-2">
-            <span className="text-[#F59E0B]">Rot</span>
-            <input
-              type="range"
+          </div>
+          <div className="w-32">
+            <StudioSlider
+              label="Rot"
+              value={Math.round(curEval.rotation)}
               min={-180}
               max={180}
-              value={Math.round(curEval.rotation)}
-              onChange={(e) => onUpdateLayerTransform({ rotation: Number(e.target.value) })}
-              className="studio-slider w-20"
+              disabled={isLocked}
+              accentColor="#F59E0B"
+              formatValue={(v) => `${v}°`}
+              onChange={(v) => onUpdateLayerTransform({ rotation: v })}
             />
-          </label>
-          <label className="flex items-center gap-2">
-            <span className="text-[#38BDF8]">Opacity</span>
-            <input
-              type="range"
+          </div>
+          <div className="w-32">
+            <StudioSlider
+              label="Opacity"
+              value={Math.round(curEval.opacity * 100)}
               min={0}
               max={100}
-              value={Math.round(curEval.opacity * 100)}
-              onChange={(e) => onUpdateLayerTransform({ opacity: Number(e.target.value) / 100 })}
-              className="studio-slider w-20"
+              disabled={isLocked}
+              accentColor="#38BDF8"
+              formatValue={(v) => `${v}%`}
+              onChange={(v) => onUpdateLayerTransform({ opacity: v / 100 })}
             />
-          </label>
+          </div>
         </div>
       )}
     </div>

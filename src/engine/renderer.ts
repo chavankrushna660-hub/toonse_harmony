@@ -282,6 +282,26 @@ function drawDrawingCell(
         opacityMultiplier: options?.opacityMultiplier,
         showInvisibleStrokes: options?.showInvisibleStrokes,
       });
+
+      // Seam-sealing overdraw for 3D-projected filled shapes so zero hairline gaps show in 3D/export
+      if (options?.project3D && adjustedStroke.kind === 'fill' && pts.length >= 3 && !options?.tintOverride) {
+        const pot = paletteMap.get(adjustedStroke.colorId);
+        const seamHex = adjustedStroke.customColor || pot?.color || '#3B82F6';
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, adjustedStroke.opacity * (options?.opacityMultiplier ?? 1)));
+        ctx.strokeStyle = seamHex;
+        ctx.lineWidth = 1.6;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i].x, pts[i].y);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      }
     }
   }
 }
@@ -511,15 +531,15 @@ export function renderSceneFrameToContext(
     const mcOffset = mc && mc.targetLayerId === layer.id ? { x: mc.x, y: mc.y } : undefined;
     const deformState = interpolateDeformerKeyframes(layer, frame, world.boneAngles, mcOffset);
     const usePerspective = workspaceView === 'camera' && (uses3D || camera3DActive);
-    const perspCorners = evaluatePerspectiveCorners(layer, frame);
+    const perspCorners = workspaceView === 'drawing' ? null : evaluatePerspectiveCorners(layer, frame);
     let homography =
-      layer.perspectiveWarp && perspCorners
+      workspaceView !== 'drawing' && layer.perspectiveWarp && perspCorners
         ? computeHomography3x3(layer.perspectiveWarp.restCorners, perspCorners)
         : null;
 
-    // Also support real projective Perspective X / Perspective Y transform sliders!
-    const pxTilt = world.localTransform.perspectiveX || 0;
-    const pyTilt = world.localTransform.perspectiveY || 0;
+    // Also support real projective Perspective X / Perspective Y transform sliders in Camera/3D view
+    const pxTilt = workspaceView === 'drawing' ? 0 : world.localTransform.perspectiveX || 0;
+    const pyTilt = workspaceView === 'drawing' ? 0 : world.localTransform.perspectiveY || 0;
     if (!homography && (Math.abs(pxTilt) > 0.5 || Math.abs(pyTilt) > 0.5)) {
       const allCellStrokes = cell
         ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay]
@@ -633,7 +653,8 @@ export function renderSceneFrameToContext(
       targetCtx.restore();
     }
 
-    const vfx3D = layer.vfx3D?.enabled ? layer.vfx3D : null;
+    // Keep 2D Drawing page pure flat 2D (no 3D VFX extrusion/particles on flat drawing desk)
+    const vfx3D = workspaceView === 'drawing' ? null : layer.vfx3D?.enabled ? layer.vfx3D : null;
     const scaleZ = world.localTransform.scaleZ ?? 1;
 
     // 3D VFX Rim Glow
@@ -847,6 +868,13 @@ export function renderSceneFrameToContext(
     if (anySolo && !layer.solo && layer.type !== 'adjustment') continue;
     if (
       workspaceView === 'drawing' &&
+      layer.in3DSpace &&
+      layer.id !== activeLayerId
+    ) {
+      continue;
+    }
+    if (
+      workspaceView === 'drawing' &&
       activeLayerId &&
       layer.id !== activeLayerId &&
       !options?.lightTable &&
@@ -957,7 +985,8 @@ export function renderInteractiveStage(
   workspaceView: WorkspaceView,
   view: StageViewSettings,
   onionSkin: OnionSkinConfig,
-  overlays: StageRenderOverlays
+  overlays: StageRenderOverlays,
+  theme: 'dark' | 'light' = 'dark'
 ) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -972,7 +1001,14 @@ export function renderInteractiveStage(
   ctx.save();
   ctx.scale(dpr, dpr);
 
-  ctx.fillStyle = workspaceView === 'drawing' ? '#36363B' : '#3C3C42';
+  ctx.fillStyle =
+    theme === 'light'
+      ? workspaceView === 'drawing'
+        ? '#E4E7EE'
+        : '#DCE1EA'
+      : workspaceView === 'drawing'
+        ? '#36363B'
+        : '#3C3C42';
   ctx.fillRect(0, 0, cssW, cssH);
 
   const vpMatrix = computeViewportTransform(cssW, cssH, scene.width, scene.height, view);
@@ -1024,9 +1060,9 @@ export function renderInteractiveStage(
   ctx.lineWidth = 1.5 / Math.max(0.2, view.zoom);
   ctx.strokeRect(0, 0, scene.width, scene.height);
 
-  // === Interactive Tool & Deformer Overlays ===
+  // === Interactive Tool & Deformer Overlays (strictly hidden when active layer is locked) ===
   const activeLayer = scene.layers.find((l) => l.id === overlays.activeLayerId);
-  if (activeLayer) {
+  if (activeLayer && !activeLayer.locked) {
     const world = evaluateWorldTransform(activeLayer, scene.layers, frame);
     const mc = scene.masterController?.enabled && scene.masterController.targetLayerId === activeLayer.id
       ? { x: scene.masterController.x, y: scene.masterController.y }
@@ -1838,8 +1874,10 @@ export function renderInteractiveStage(
     ctx.restore();
   }
 
-  // Brush / Eraser / Liquify / PS Retouch cursor reticle
+  // Brush / Eraser / Liquify / PS Retouch cursor reticle (hidden when active layer is locked)
   if (
+    activeLayer &&
+    !activeLayer.locked &&
     overlays.cursorPos &&
     (overlays.activeTool === 'brush' ||
       overlays.activeTool === 'pencil' ||

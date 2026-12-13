@@ -159,13 +159,17 @@ export function extractSelectedDrawingFor3DSpace(
   selectedStrokeIds: string[]
 ): { scene: AnimationScene; targetLayerId: string; extracted: boolean } | null {
   const activeLayer = scene.layers.find((l) => l.id === activeLayerId);
-  if (!activeLayer || (activeLayer.type !== 'drawing' && activeLayer.type !== 'image')) {
+  if (
+    !activeLayer ||
+    activeLayer.locked ||
+    (activeLayer.type !== 'drawing' && activeLayer.type !== 'image')
+  ) {
     return null;
   }
 
   const defaultVfx: Layer3DVfxConfig = activeLayer.vfx3D
     ? { ...activeLayer.vfx3D }
-    : { ...DEFAULT_3D_VFX, enabled: true, extrudeDepth: 10, glowIntensity: 24 };
+    : { ...DEFAULT_3D_VFX, enabled: true, extrudeDepth: 12, glowIntensity: 18 };
 
   // Image layer: mark only this image layer as in3DSpace
   if (activeLayer.type === 'image') {
@@ -517,3 +521,86 @@ export function mergeLassoSelectedIntoSingleObject(
     mergedCount: mergedFlat.length,
   };
 }
+
+/**
+ * Cleanly returns a 3D Space drawing back to normal flat 2D on the canvas:
+ * disables 3D mode, clears 3D tilt/depth (rotateX, rotateY, z, scaleZ=1),
+ * and turns off 3D VFX so the drawing behaves like a normal flat 2D layer again.
+ */
+export function returnLayerToFlat2D(
+  scene: AnimationScene,
+  layerId: string
+): AnimationScene {
+  const target = scene.layers.find((l) => l.id === layerId);
+  if (!target || target.locked) return scene;
+
+  return {
+    ...scene,
+    layers: scene.layers.map((l) => {
+      if (l.id !== layerId) return l;
+      return {
+        ...l,
+        in3DSpace: false,
+        enable3D: false,
+        vfx3D: l.vfx3D ? { ...l.vfx3D, enabled: false } : undefined,
+        keyframes: l.keyframes.map((kf) => ({
+          ...kf,
+          transform: {
+            ...kf.transform,
+            z: 0,
+            rotateX: 0,
+            rotateY: 0,
+            scaleZ: 1,
+          },
+        })),
+      };
+    }),
+  };
+}
+
+/**
+ * Generates solid closed-gap fill strokes for every closed or near-closed outline stroke
+ * (bridging small hand-drawn gaps automatically) so 3D coloring fills inner areas
+ * completely with zero visible gap or empty box.
+ */
+export function buildClosedGapFillStrokes(
+  outlineStrokes: VectorStroke[],
+  fillColorHex: string,
+  fillColorId: string,
+  maxGapRatio = 0.55
+): VectorStroke[] {
+  const fills: VectorStroke[] = [];
+  for (let idx = 0; idx < outlineStrokes.length; idx++) {
+    const s = outlineStrokes[idx];
+    if (s.kind === 'fill' || s.kind === 'text' || s.kind === 'gapCloser') continue;
+    if (s.points.length < 3) continue;
+
+    const first = s.points[0];
+    const last = s.points[s.points.length - 1];
+    const b = getStrokesBounds([s]);
+    if (!b) continue;
+    const diag = Math.hypot(b.width, b.height);
+    if (diag < 8) continue;
+
+    const endDist = Math.hypot(last.x - first.x, last.y - first.y);
+    const isClosedOrNearClosed = Boolean(s.closed) || endDist <= Math.max(48, diag * maxGapRatio);
+    if (!isClosedOrNearClosed) continue;
+
+    fills.push({
+      id: `fill3d_${Date.now().toString(36)}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+      kind: 'fill',
+      colorId: fillColorId,
+      customColor: fillColorHex,
+      points: s.points.map((pt) => ({ x: pt.x, y: pt.y, pressure: 1 })),
+      closed: true,
+      size: 1,
+      minSizeRatio: 1,
+      opacity: 1,
+      texture: 'solid',
+      hardness: 1,
+      groupId: s.groupId,
+    });
+  }
+  return fills;
+}
+

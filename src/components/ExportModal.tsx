@@ -19,6 +19,7 @@ import {
 } from '../engine/exporters';
 import { exportSceneJson, exportSceneVideo } from '../engine/storage';
 import { AnimationScene } from '../engine/types';
+import { StudioToggle } from './StudioControls';
 
 interface ExportModalProps {
   open?: boolean;
@@ -68,12 +69,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       aria-label="ToonSe Export Studio"
       className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3"
     >
-      <div className="w-full max-w-2xl bg-[#27272B] border border-[#42424A] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="h-12 px-4 bg-[#1E1E21] border-b border-[#383840] flex items-center justify-between shrink-0">
+      <div className="w-full max-w-2xl bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="h-12 px-4 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <Download className="w-4 h-4 text-[#3B82F6]" />
-            <h2 className="text-sm font-semibold text-white">ToonSe Real Production Export</h2>
-            <span className="text-[11px] font-mono text-[#A1A1AA] hidden sm:inline">
+            <Download className="w-4 h-4 text-[var(--accent)]" />
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">ToonSe Real Production Export</h2>
+            <span className="text-[11px] font-mono text-[var(--text-muted)] hidden sm:inline">
               {scene.width}×{scene.height} · {scene.fps}fps · {scene.totalFrames} frames
             </span>
           </div>
@@ -81,7 +82,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close Export Studio"
-            className="w-8 h-8 rounded hover:bg-[#35353C] text-[#A1A1AA] hover:text-white flex items-center justify-center"
+            className="w-8 h-8 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center"
           >
             <X className="w-4 h-4" />
           </button>
@@ -89,30 +90,26 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
         <div className="p-4 overflow-y-auto space-y-4">
           {/* Global Export Options */}
-          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#1F1F23] border border-[#36363D]">
-            <label className="flex items-center gap-2 text-xs text-[#E4E4E7] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={transparentBg}
-                onChange={(e) => setTransparentBg(e.target.checked)}
-                className="accent-[#3B82F6] w-4 h-4"
-              />
-              <span>Transparent Alpha Channel (PNG / PNG Sequence / Sprite Sheet)</span>
-            </label>
-            <span className="text-[11px] font-mono text-[#60A5FA]">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+            <StudioToggle
+              checked={transparentBg}
+              onChange={setTransparentBg}
+              label="Transparent Alpha Channel (PNG / Sequence / Sprite Sheet)"
+            />
+            <span className="text-[11px] font-mono text-[var(--accent)]">
               Frame {currentFrame}/{scene.totalFrames}
             </span>
           </div>
 
           {busyLabel && (
-            <div className="p-3 rounded-lg bg-[#1D4ED8]/20 border border-[#3B82F6] space-y-1.5">
-              <div className="flex justify-between text-xs text-white font-medium">
+            <div className="p-3 rounded-lg bg-[var(--accent)]/15 border border-[var(--accent)] space-y-1.5">
+              <div className="flex justify-between text-xs text-[var(--text-primary)] font-medium">
                 <span>Rendering {busyLabel}…</span>
                 <span className="font-mono">{progress}%</span>
               </div>
-              <div className="h-2 rounded-full bg-[#18181B] overflow-hidden">
+              <div className="h-2 rounded-full bg-[var(--bg-track)] overflow-hidden">
                 <div
-                  className="h-full bg-[#3B82F6] transition-all duration-150"
+                  className="h-full bg-[var(--accent)] transition-all duration-150"
                   style={{ width: `${Math.max(6, progress)}%` }}
                 />
               </div>
@@ -122,7 +119,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           {lastResult && !busyLabel && (
             <div
               data-testid="export-result-banner"
-              className="p-2.5 rounded-lg bg-[#16A34A]/15 border border-[#22C55E]/50 text-xs text-[#BBF7D0]"
+              className="p-2.5 rounded-lg bg-[#16A34A]/15 border border-[#22C55E]/50 text-xs text-[#16A34A] dark:text-[#BBF7D0]"
             >
               {lastResult}
             </div>
@@ -145,13 +142,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   return `Exported ${res.filename} (${kb} KB · ${res.mimeType})`;
                 })
               }
-              className="p-3 rounded-lg bg-[#222226] hover:bg-[#2E2E36] border border-[#3B82F6]/70 text-left transition-colors disabled:opacity-50"
+              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--accent)]/70 text-left transition-colors disabled:opacity-50"
             >
-              <div className="flex items-center gap-2 text-xs font-semibold text-white mb-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
                 <Film className="w-4 h-4 text-[#3B82F6]" />
                 <span>Real Video (.webm)</span>
               </div>
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 Full-resolution multi-frame video render with all layers, 3D cameras, bones &amp; deformers.
               </p>
             </button>
@@ -171,13 +168,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   return `Exported ${res.filename} (${kb} KB · ${res.mimeType})`;
                 })
               }
-              className="p-3 rounded-lg bg-[#222226] hover:bg-[#2E2E36] border border-[#383840] hover:border-[#38BDF8] text-left transition-colors disabled:opacity-50"
+              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#38BDF8] text-left transition-colors disabled:opacity-50"
             >
-              <div className="flex items-center gap-2 text-xs font-semibold text-white mb-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
                 <Film className="w-4 h-4 text-[#38BDF8]" />
                 <span>MP4 Video (Auto-Fallback WebM)</span>
               </div>
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 Encodes H.264 MP4 where supported by browser/Android, or falls back cleanly to WebM.
               </p>
             </button>
@@ -191,13 +188,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   return 'Exported Animated GIF (.gif)';
                 })
               }
-              className="p-3 rounded-lg bg-[#222226] hover:bg-[#2E2E36] border border-[#383840] hover:border-[#EC4899] text-left transition-colors disabled:opacity-50"
+              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#EC4899] text-left transition-colors disabled:opacity-50"
             >
-              <div className="flex items-center gap-2 text-xs font-semibold text-white mb-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
                 <Film className="w-4 h-4 text-[#EC4899]" />
                 <span>Animated GIF (.gif)</span>
               </div>
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 Real binary LZW-encoded GIF89a looping animation — ready to share anywhere.
               </p>
             </button>
@@ -211,13 +208,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   return 'Exported PNG Sequence (.zip)';
                 })
               }
-              className="p-3 rounded-lg bg-[#222226] hover:bg-[#2E2E36] border border-[#383840] hover:border-[#10B981] text-left transition-colors disabled:opacity-50"
+              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#10B981] text-left transition-colors disabled:opacity-50"
             >
-              <div className="flex items-center gap-2 text-xs font-semibold text-white mb-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
                 <FolderArchive className="w-4 h-4 text-[#10B981]" />
                 <span>PNG Image Sequence (.zip)</span>
               </div>
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 Every frame bundled into a real .zip archive for Premiere, After Effects, or Resolve.
               </p>
             </button>
@@ -231,13 +228,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   return 'Exported Sprite Sheet + JSON Atlas (.zip)';
                 })
               }
-              className="p-3 rounded-lg bg-[#222226] hover:bg-[#2E2E36] border border-[#383840] hover:border-[#F59E0B] text-left transition-colors disabled:opacity-50"
+              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#F59E0B] text-left transition-colors disabled:opacity-50"
             >
-              <div className="flex items-center gap-2 text-xs font-semibold text-white mb-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
                 <LayoutGrid className="w-4 h-4 text-[#F59E0B]" />
                 <span>Sprite Sheet + JSON Atlas (.zip)</span>
               </div>
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 Game-ready spritesheet PNG + frame coordinate JSON atlas for Unity, Godot, or Phaser.
               </p>
             </button>
@@ -249,13 +246,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 exportFrameSvgFile(scene, currentFrame);
                 onStatusMessage(`Exported scalable vector SVG (Frame ${currentFrame})`);
               }}
-              className="p-3 rounded-lg bg-[#222226] hover:bg-[#2E2E36] border border-[#383840] hover:border-[#06B6D4] text-left transition-colors disabled:opacity-50"
+              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#06B6D4] text-left transition-colors disabled:opacity-50"
             >
-              <div className="flex items-center gap-2 text-xs font-semibold text-white mb-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
                 <FileCode2 className="w-4 h-4 text-[#06B6D4]" />
                 <span>Scalable Vector SVG (Frame {currentFrame})</span>
               </div>
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 Resolution-independent SVG paths with linked gradients &amp; deformers baked cleanly.
               </p>
             </button>
@@ -267,13 +264,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 exportTransparentPngFrame(scene, currentFrame, transparentBg);
                 onStatusMessage(`Exported Frame ${currentFrame} PNG`);
               }}
-              className="p-3 rounded-lg bg-[#222226] hover:bg-[#2E2E36] border border-[#383840] hover:border-[#A855F7] text-left transition-colors disabled:opacity-50"
+              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#A855F7] text-left transition-colors disabled:opacity-50"
             >
-              <div className="flex items-center gap-2 text-xs font-semibold text-white mb-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
                 <ImageIcon className="w-4 h-4 text-[#A855F7]" />
                 <span>Current Frame PNG</span>
               </div>
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 High-resolution still render of Frame {currentFrame} (opaque or transparent alpha).
               </p>
             </button>
@@ -285,13 +282,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 exportGameRigJson(scene);
                 onStatusMessage('Exported Game Bone & Deformer Rig JSON');
               }}
-              className="p-3 rounded-lg bg-[#222226] hover:bg-[#2E2E36] border border-[#383840] hover:border-[#EAB308] text-left transition-colors disabled:opacity-50"
+              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#EAB308] text-left transition-colors disabled:opacity-50"
             >
-              <div className="flex items-center gap-2 text-xs font-semibold text-white mb-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
                 <FileJson className="w-4 h-4 text-[#EAB308]" />
                 <span>Game Engine Rig (.json)</span>
               </div>
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 Exports Bone chains, parent-child rigs, Curve, Envelope, Mesh &amp; Puppet keyframes.
               </p>
             </button>
@@ -303,13 +300,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 exportSceneJson(scene);
                 onStatusMessage('Saved full .toonse project file');
               }}
-              className="p-3 rounded-lg bg-[#222226] hover:bg-[#2E2E36] border border-[#383840] hover:border-[#60A5FA] text-left transition-colors disabled:opacity-50"
+              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#60A5FA] text-left transition-colors disabled:opacity-50"
             >
-              <div className="flex items-center gap-2 text-xs font-semibold text-white mb-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
                 <Download className="w-4 h-4 text-[#60A5FA]" />
                 <span>ToonSe Project (.toonse)</span>
               </div>
-              <p className="text-[11px] text-[#A1A1AA]">
+              <p className="text-[11px] text-[var(--text-muted)]">
                 Complete editable project archive with all layers, palettes, rigs, and timeline exposures.
               </p>
             </button>
