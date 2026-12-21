@@ -12,7 +12,11 @@ import {
   interpolateDeformerKeyframes,
 } from '../engine/deformers';
 import { solveBoneChainIK } from '../engine/ikSolver';
+import { shouldDragAnimateLayerTransform } from '../engine/keyframeEngine';
+import { sliceStrokesWithLine } from '../engine/knifeEngine';
 import { applyLiquifyToStrokes } from '../engine/liquify';
+import { MWPTransformPoint } from '../engine/animstudio/meshPuppetWrapEngine';
+import { buildAnimStudioShapePoints } from '../engine/animstudio/strokePullEngine';
 import {
   applyMatrix,
   cutStrokesByLasso,
@@ -44,8 +48,19 @@ import {
   findNearestStrokeSegment,
   selectConnectedVectorObject,
 } from '../engine/proToolsEngine';
+import { renderVectorStroke } from '../engine/brushEngine';
+import {
+  clampPointToCanvas,
+  clampStageToLocal,
+  clampStrokeToCanvas,
+  isPointInsideCanvas,
+} from '../engine/canvasBounds';
 import { PixelSelectionMask } from '../engine/rasterEngine';
-import { renderInteractiveStage, screenToStagePoint } from '../engine/renderer';
+import {
+  computeViewportTransform,
+  renderInteractiveStage,
+  screenToStagePoint,
+} from '../engine/renderer';
 import {
   AnimationScene,
   ArtSubLayerId,
@@ -140,6 +155,12 @@ interface StageCanvasProps {
     corners: [Point2D, Point2D, Point2D, Point2D]
   ) => void;
   onAddGradientFillStroke?: (start: Point2D, end: Point2D) => void;
+  // === Rebuilt Pro Studio & AnimStudio Tool Props ===
+  mwpPoints?: MWPTransformPoint[];
+  onAddMwpPoint?: (pt: Point2D) => void;
+  onDeleteMwpPointAt?: (pt: Point2D) => void;
+  onSetLayerPivot?: (x: number, y: number) => void;
+  autoRecordMode?: boolean;
 }
 
 const SUBLAYERS: Array<{ id: ArtSubLayerId; short: string; label: string }> = [
@@ -148,6 +169,30 @@ const SUBLAYERS: Array<{ id: ArtSubLayerId; short: string; label: string }> = [
   { id: 'colour', short: 'C', label: 'Colour Art' },
   { id: 'underlay', short: 'U', label: 'Underlay Art' },
 ];
+
+// Tools that strictly require drawing/painting/editing INSIDE the canvas paper [0..scene.width, 0..scene.height]
+const CANVAS_BOUNDED_TOOLS = new Set<string>([
+  'brush',
+  'pencil',
+  'closeGap',
+  'line',
+  'rectangle',
+  'ellipse',
+  'polyline',
+  'penBezier',
+  'text',
+  'paint',
+  'mixerBrush',
+  'gradientTool',
+  'eraser',
+  'liquify',
+  'smudge',
+  'cloneStamp',
+  'spotHeal',
+  'freezeMask',
+  'knife',
+  'shapeStar',
+]);
 
 function rgbToHex(r: number, g: number, b: number): string {
   return (
@@ -261,6 +306,11 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
   onAddGradientFillStroke,
   onAddSelectedTo3DSpace,
   onConvertLassoToSingleObject,
+  mwpPoints = [],
+  onAddMwpPoint,
+  onDeleteMwpPointAt,
+  onSetLayerPivot,
+  autoRecordMode = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -286,10 +336,25 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
   const [penPoints, setPenPoints] = useState<Point2D[]>([]);
   const [curvePullHover, setCurvePullHover] = useState<Point2D | null>(null);
   const [gradientDraft, setGradientDraft] = useState<{ start: Point2D; end: Point2D } | null>(null);
+  const [knifeDraft, setKnifeDraft] = useState<{ start: Point2D; end: Point2D } | null>(null);
   const [imgLoadTick, setImgLoadTick] = useState(0);
 
   // Polyline in-progress state
   const polylineRef = useRef<StrokePoint[]>([]);
+
+  // High-performance live-stroke compositor refs (zero React re-renders during brush/shape drags!)
+  const liveStrokeRef = useRef<VectorStroke | null>(null);
+  const bgSnapshotRef = useRef<HTMLCanvasElement | null>(null);
+  const rafPaintRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rafPaintRef.current !== null) {
+        cancelAnimationFrame(rafPaintRef.current);
+        rafPaintRef.current = null;
+      }
+    };
+  }, []);
 
   // Multi-touch gesture tracking (Android pinch-zoom, two-finger pan/rotate, 2/3-finger tap undo/redo)
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
@@ -381,6 +446,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     | { kind: 'gradientDrag'; start: Point2D; end: Point2D }
     | { kind: 'cropDrag'; start: Point2D }
     | { kind: 'freezePaint'; lastPt: Point2D }
+    | { kind: 'knifeSlice'; startStage: Point2D; startLocal: Point2D; endStage: Point2D; endLocal: Point2D }
   >(null);
 
   // Auto-fit stage on first mount or window resize
@@ -457,6 +523,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       curvePullHover,
       gradientDraft,
       freeTransformPivotVisible: toolConfig.freeTransformPivotVisible !== false,
+      knifeDraft,
+      mwpPoints,
       onImageLoaded: () => setImgLoadTick((t) => t + 1),
     }, theme);
   }, [
@@ -483,11 +551,99 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     activeSelectionMaskUrl,
     curvePullHover,
     gradientDraft,
+    knifeDraft,
+    mwpPoints,
     imgLoadTick,
   ]);
 
   const getActiveLayer = (): StudioLayer | undefined =>
     scene.layers.find((l) => l.id === activeLayerId);
+
+  const getLayerMatrixPair = (layer: StudioLayer | undefined): { mat?: Matrix2D; inv?: Matrix2D } => {
+    if (!layer || workspaceView !== 'camera') return {};
+    const world = evaluateWorldTransform(layer, scene.layers, currentFrame);
+    return { mat: world.matrix, inv: invertMatrix(world.matrix) };
+  };
+
+  /** Clamps any stage point strictly inside [0..scene.width, 0..scene.height], then maps to layer local space. */
+  const clampStagePtToLayerLocal = (stagePt: Point2D, layer: StudioLayer | undefined): Point2D => {
+    const { inv } = getLayerMatrixPair(layer);
+    if (!inv) return clampPointToCanvas(stagePt, scene.width, scene.height);
+    return clampStageToLocal(stagePt, inv, scene.width, scene.height);
+  };
+
+  /** Captures the current static stage canvas into an offscreen buffer for locked 60-120fps live drawing. */
+  const captureStageSnapshot = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || canvas.width === 0 || canvas.height === 0) return;
+    let snap = bgSnapshotRef.current;
+    if (!snap) {
+      snap = document.createElement('canvas');
+      bgSnapshotRef.current = snap;
+    }
+    if (snap.width !== canvas.width || snap.height !== canvas.height) {
+      snap.width = canvas.width;
+      snap.height = canvas.height;
+    }
+    const sctx = snap.getContext('2d');
+    if (sctx) {
+      sctx.clearRect(0, 0, snap.width, snap.height);
+      sctx.drawImage(canvas, 0, 0);
+    }
+  };
+
+  /** Paints the cached stage snapshot + ONLY the active live stroke clipped strictly to the canvas paper. */
+  const flushLiveStrokePaint = () => {
+    rafPaintRef.current = null;
+    const canvas = canvasRef.current;
+    const snap = bgSnapshotRef.current;
+    const stroke = liveStrokeRef.current;
+    if (!canvas || !snap || !stroke) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const cssW = canvas.clientWidth || 800;
+    const cssH = canvas.clientHeight || 500;
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(snap, 0, 0);
+    ctx.scale(dpr, dpr);
+
+    const vpMatrix = computeViewportTransform(cssW, cssH, scene.width, scene.height, viewSettings);
+    ctx.transform(vpMatrix.a, vpMatrix.b, vpMatrix.c, vpMatrix.d, vpMatrix.e, vpMatrix.f);
+
+    // Strictly clip live stroke to canvas paper [0..scene.width, 0..scene.height]
+    ctx.beginPath();
+    ctx.rect(0, 0, scene.width, scene.height);
+    ctx.clip();
+
+    const activeLayer = getActiveLayer();
+    if (activeLayer && workspaceView === 'camera') {
+      const world = evaluateWorldTransform(activeLayer, scene.layers, currentFrame);
+      ctx.transform(
+        world.matrix.a,
+        world.matrix.b,
+        world.matrix.c,
+        world.matrix.d,
+        world.matrix.e,
+        world.matrix.f
+      );
+    }
+
+    const paletteMap = new Map<string, ColourPot>(scene.palette.map((p) => [p.id, p]));
+    renderVectorStroke(ctx, stroke, paletteMap, {
+      opacityMultiplier: 1,
+      showInvisibleStrokes: viewSettings.showStrokes,
+    });
+    ctx.restore();
+  };
+
+  const scheduleLiveStrokePaint = () => {
+    if (rafPaintRef.current !== null) return;
+    rafPaintRef.current = requestAnimationFrame(flushLiveStrokePaint);
+  };
 
   /** Converts client pointer coordinates to active-layer local coordinates. */
   const clientToLocalStage = (
@@ -596,8 +752,60 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       onStatusMessage('Select a layer first');
       return;
     }
+    if (activeLayer.in3DSpace) {
+      onStatusMessage('3D Space objects are separate from 2D canvas — select a 2D drawing layer');
+      return;
+    }
     if (activeLayer.locked) {
       onStatusMessage(`Layer "${activeLayer.name}" is locked`);
+      return;
+    }
+
+    // === AnimStudio Pivot Anchor Tool (Y) ===
+    if (tool === 'pivot') {
+      if (activeLayer.rigLocked) {
+        onStatusMessage('Rigged child joint is locked to parent bone');
+        return;
+      }
+      onSetLayerPivot?.(Number(localPt.x.toFixed(1)), Number(localPt.y.toFixed(1)));
+      onStatusMessage(`Placed pivot anchor at (${Math.round(localPt.x)}, ${Math.round(localPt.y)})`);
+      return;
+    }
+
+    // === AnimStudio Mesh Warp Puppet Wrap Tool (Shift+M) ===
+    if (tool === 'mwpWarp') {
+      if (e.altKey) {
+        onDeleteMwpPointAt?.(localPt);
+      } else {
+        onAddMwpPoint?.(localPt);
+      }
+      return;
+    }
+
+    // === AnimStudio 360° Multi-Angle Studio Tool ===
+    if (tool === 'studio360') {
+      onStatusMessage('Use the 360° Turnaround Dial in the right Inspector to bind & preview views');
+      return;
+    }
+
+    // STRICT CANVAS BOUNDARY ENFORCEMENT: Reject starting any drawing/painting/shape/retouch stroke outside canvas!
+    if (CANVAS_BOUNDED_TOOLS.has(tool) && !isPointInsideCanvas(stagePt, scene.width, scene.height)) {
+      onStatusMessage('Draw strictly inside the canvas');
+      return;
+    }
+
+    // === Vector Knife Slice Tool ===
+    if (tool === 'knife') {
+      const clampedStage = clampPointToCanvas(stagePt, scene.width, scene.height);
+      const clampedLocal = clampStagePtToLayerLocal(stagePt, activeLayer);
+      dragOpRef.current = {
+        kind: 'knifeSlice',
+        startStage: clampedStage,
+        startLocal: clampedLocal,
+        endStage: clampedStage,
+        endLocal: clampedLocal,
+      };
+      setKnifeDraft({ start: clampedStage, end: clampedStage });
       return;
     }
 
@@ -667,6 +875,29 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           }
 
           if (hitHandle) {
+            if (shouldDragAnimateLayerTransform(activeLayer, currentFrame, autoRecordMode)) {
+              const world = evaluateWorldTransform(activeLayer, scene.layers, currentFrame);
+              const pivotLocal = {
+                x: world.localTransform.pivotX || cx,
+                y: world.localTransform.pivotY || cy,
+              };
+              const pivotStage = applyMatrix(world.matrix, pivotLocal);
+              dragOpRef.current = {
+                kind: 'transformLayer',
+                mode: hitHandle === 'rotate' ? 'rotate' : 'scale',
+                handle: hitHandle,
+                startStage: stagePt,
+                initTransform: {
+                  ...world.localTransform,
+                  pivotX: pivotLocal.x,
+                  pivotY: pivotLocal.y,
+                },
+                pivotStage,
+                startAngle: Math.atan2(stagePt.y - pivotStage.y, stagePt.x - pivotStage.x),
+                startDist: Math.max(10, Math.hypot(stagePt.x - pivotStage.x, stagePt.y - pivotStage.y)),
+              };
+              return;
+            }
             const origStrokes = new Map<string, { sub: ArtSubLayerId; points: StrokePoint[] }>();
             for (const sub of subKeys) {
               for (const s of cell.art[sub]) {
@@ -1518,6 +1749,29 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
               ? selectedStrokeIds
               : [hit.id];
         onSelectStrokes(nextIds);
+        if (shouldDragAnimateLayerTransform(activeLayer, currentFrame, autoRecordMode)) {
+          const world = evaluateWorldTransform(activeLayer, scene.layers, currentFrame);
+          const b = getStrokesBounds(allLayerStrokes);
+          const pivotLocal = {
+            x: world.localTransform.pivotX || b?.cx || scene.width * 0.5,
+            y: world.localTransform.pivotY || b?.cy || scene.height * 0.5,
+          };
+          const pivotStage = applyMatrix(world.matrix, pivotLocal);
+          dragOpRef.current = {
+            kind: 'transformLayer',
+            mode: activeLayer.rigLocked ? 'rotate' : 'translate',
+            startStage: stagePt,
+            initTransform: {
+              ...world.localTransform,
+              pivotX: pivotLocal.x,
+              pivotY: pivotLocal.y,
+            },
+            pivotStage,
+            startAngle: Math.atan2(stagePt.y - pivotStage.y, stagePt.x - pivotStage.x),
+            startDist: Math.max(10, Math.hypot(stagePt.x - pivotStage.x, stagePt.y - pivotStage.y)),
+          };
+          return;
+        }
         const origMap = new Map<string, StrokePoint[]>();
         for (const s of hitPool) {
           if (nextIds.includes(s.id)) {
@@ -1717,18 +1971,20 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       return;
     }
 
-    // === GEOMETRIC SHAPES (Line / Rectangle / Ellipse) ===
-    if (tool === 'line' || tool === 'rectangle' || tool === 'ellipse') {
+    // === GEOMETRIC SHAPES (Line / Rectangle / Ellipse / AnimStudio Multi-Shape) ===
+    if (tool === 'line' || tool === 'rectangle' || tool === 'ellipse' || tool === 'shapeStar') {
+      const safeStart = clampStagePtToLayerLocal(stagePt, activeLayer);
+      const isLineShape = tool === 'line' || (tool === 'shapeStar' && toolConfig.animShapeType === 'line');
       const stroke: VectorStroke = {
         id: `shp_${Date.now().toString(36)}`,
         kind: 'shape',
         colorId: toolConfig.activeColorId,
-        fillColorId: toolConfig.shapeFillEnabled && tool !== 'line' ? toolConfig.activeColorId : undefined,
+        fillColorId: toolConfig.shapeFillEnabled && !isLineShape ? toolConfig.activeColorId : undefined,
         points: [
-          { x: localPt.x, y: localPt.y, pressure: 1 },
-          { x: localPt.x, y: localPt.y, pressure: 1 },
+          { x: safeStart.x, y: safeStart.y, pressure: 1 },
+          { x: safeStart.x, y: safeStart.y, pressure: 1 },
         ],
-        closed: tool !== 'line',
+        closed: !isLineShape,
         size: toolConfig.pencilSize,
         minSizeRatio: 1,
         opacity: toolConfig.opacity,
@@ -1737,12 +1993,15 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
         lineCap: 'round',
         lineJoin: 'round',
       };
-      setLiveStroke(stroke);
-      dragOpRef.current = { kind: 'shape', targetLayerId: activeLayer.id, stroke, start: localPt };
+      captureStageSnapshot();
+      liveStrokeRef.current = stroke;
+      scheduleLiveStrokePaint();
+      dragOpRef.current = { kind: 'shape', targetLayerId: activeLayer.id, stroke, start: safeStart };
       return;
     }
 
     // === BRUSH / PENCIL / CLOSE GAP TOOLS ===
+    const safeStart = clampStagePtToLayerLocal(stagePt, activeLayer);
     const pressure =
       toolConfig.usePressure && e.pointerType === 'pen' && e.pressure > 0
         ? Math.max(0.1, e.pressure)
@@ -1752,7 +2011,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       id: `str_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
       kind: tool === 'closeGap' ? 'gapCloser' : tool === 'pencil' ? 'pencil' : 'brush',
       colorId: toolConfig.activeColorId,
-      points: [{ x: localPt.x, y: localPt.y, pressure }],
+      points: [{ x: safeStart.x, y: safeStart.y, pressure }],
       size:
         tool === 'closeGap'
           ? 2
@@ -1769,12 +2028,14 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       lineJoin: 'round',
     };
 
-    setLiveStroke(newStroke);
+    captureStageSnapshot();
+    liveStrokeRef.current = newStroke;
+    scheduleLiveStrokePaint();
     dragOpRef.current = {
       kind: 'draw',
       targetLayerId: activeLayer.id,
       stroke: newStroke,
-      lastPt: localPt,
+      lastPt: safeStart,
       lastTime: performance.now(),
     };
   };
@@ -1798,7 +2059,11 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const { stagePt, localPt } = clientToLocalStage(e.clientX, e.clientY);
-    setCursorPos(stagePt);
+    const activeOpKind = dragOpRef.current?.kind;
+    // Skip React setCursorPos re-renders during fast brush/shape strokes for locked 60-120fps drawing
+    if (activeOpKind !== 'draw' && activeOpKind !== 'shape') {
+      setCursorPos(stagePt);
+    }
 
     if (pointersRef.current.has(e.pointerId)) {
       pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1869,18 +2134,29 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       return;
     }
 
+    if (op.kind === 'knifeSlice') {
+      const clampedStage = clampPointToCanvas(stagePt, scene.width, scene.height);
+      const clampedLocal = clampStagePtToLayerLocal(stagePt, getActiveLayer());
+      op.endStage = clampedStage;
+      op.endLocal = clampedLocal;
+      setKnifeDraft({ start: op.startStage, end: clampedStage });
+      return;
+    }
+
     if (op.kind === 'draw') {
+      // STRICT CANVAS CLAMPING: stroke points can NEVER leave [0..scene.width, 0..scene.height]
+      const safeLocal = clampStagePtToLayerLocal(stagePt, getActiveLayer());
       // Pull-String Rope Stabilizer (Lazy Nezumi / Adobe Animate Fluid Brush)
       const ropeLen = Math.max(0, toolConfig.stabilizer) * 28;
-      const rawDist = Math.hypot(localPt.x - op.lastPt.x, localPt.y - op.lastPt.y);
+      const rawDist = Math.hypot(safeLocal.x - op.lastPt.x, safeLocal.y - op.lastPt.y);
       if (rawDist < Math.max(1.5, ropeLen)) return;
 
-      let nextX = localPt.x;
-      let nextY = localPt.y;
+      let nextX = safeLocal.x;
+      let nextY = safeLocal.y;
       if (ropeLen > 2) {
         const pull = (rawDist - ropeLen) / rawDist;
-        nextX = op.lastPt.x + (localPt.x - op.lastPt.x) * pull;
-        nextY = op.lastPt.y + (localPt.y - op.lastPt.y) * pull;
+        nextX = op.lastPt.x + (safeLocal.x - op.lastPt.x) * pull;
+        nextY = op.lastPt.y + (safeLocal.y - op.lastPt.y) * pull;
       }
 
       const dist = Math.hypot(nextX - op.lastPt.x, nextY - op.lastPt.y);
@@ -1900,7 +2176,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       op.stroke.points.push({ x: nextX, y: nextY, pressure });
       op.lastPt = { x: nextX, y: nextY };
       op.lastTime = now;
-      setLiveStroke({ ...op.stroke, points: [...op.stroke.points] });
+      liveStrokeRef.current = op.stroke;
+      scheduleLiveStrokePaint();
       return;
     }
 
@@ -2017,10 +2294,11 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
 
     if (op.kind === 'shape') {
       const tool = toolConfig.activeTool;
+      const safeLocal = clampStagePtToLayerLocal(stagePt, getActiveLayer());
       const sx = op.start.x;
       const sy = op.start.y;
-      let ex = localPt.x;
-      let ey = localPt.y;
+      let ex = safeLocal.x;
+      let ey = safeLocal.y;
       if (e.shiftKey) {
         const d = Math.max(Math.abs(ex - sx), Math.abs(ey - sy));
         ex = sx + Math.sign(ex - sx || 1) * d;
@@ -2028,7 +2306,10 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       }
 
       let pts: StrokePoint[] = [];
-      if (tool === 'line') {
+      if (tool === 'shapeStar') {
+        const shapeKind = toolConfig.animShapeType ?? 'star';
+        pts = buildAnimStudioShapePoints(shapeKind, sx, sy, ex, ey).points;
+      } else if (tool === 'line') {
         pts = [
           { x: sx, y: sy, pressure: 1 },
           { x: ex, y: ey, pressure: 1 },
@@ -2050,15 +2331,24 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           pts.push({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry, pressure: 1 });
         }
       }
-      op.stroke.points = pts;
-      setLiveStroke({ ...op.stroke, points: [...pts] });
+      const { mat, inv } = getLayerMatrixPair(getActiveLayer());
+      op.stroke.points = clampStrokeToCanvas(
+        { ...op.stroke, points: pts },
+        scene.width,
+        scene.height,
+        mat,
+        inv
+      ).points;
+      liveStrokeRef.current = op.stroke;
+      scheduleLiveStrokePaint();
       return;
     }
 
     if (op.kind === 'erase') {
-      if (Math.hypot(localPt.x - op.lastPt.x, localPt.y - op.lastPt.y) > 4) {
-        op.lastPt = localPt;
-        applyEraserAt(localPt);
+      const safeLocal = clampStagePtToLayerLocal(stagePt, getActiveLayer());
+      if (Math.hypot(safeLocal.x - op.lastPt.x, safeLocal.y - op.lastPt.y) > 4) {
+        op.lastPt = safeLocal;
+        applyEraserAt(safeLocal);
       }
       return;
     }
@@ -2147,6 +2437,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
         onUpdateLayerKeyframe(activeLayerId, currentFrame, () => ({
           transform: {
             rotation: Number((op.initTransform.rotation + deltaDeg).toFixed(1)),
+            pivotX: op.initTransform.pivotX,
+            pivotY: op.initTransform.pivotY,
           },
         }));
       } else if (op.mode === 'scale') {
@@ -2158,6 +2450,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           onUpdateLayerKeyframe(activeLayerId, currentFrame, () => ({
             transform: {
               scaleX: Number(Math.max(0.05, op.initTransform.scaleX * ratioX).toFixed(2)),
+              pivotX: op.initTransform.pivotX,
+              pivotY: op.initTransform.pivotY,
             },
           }));
         } else if (h === 'n' || h === 's') {
@@ -2167,6 +2461,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           onUpdateLayerKeyframe(activeLayerId, currentFrame, () => ({
             transform: {
               scaleY: Number(Math.max(0.05, op.initTransform.scaleY * ratioY).toFixed(2)),
+              pivotX: op.initTransform.pivotX,
+              pivotY: op.initTransform.pivotY,
             },
           }));
         } else {
@@ -2176,6 +2472,8 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             transform: {
               scaleX: Number(Math.max(0.05, op.initTransform.scaleX * ratio).toFixed(2)),
               scaleY: Number(Math.max(0.05, op.initTransform.scaleY * ratio).toFixed(2)),
+              pivotX: op.initTransform.pivotX,
+              pivotY: op.initTransform.pivotY,
             },
           }));
         }
@@ -2547,7 +2845,50 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     dragOpRef.current = null;
     if (!op) return;
 
+    if (op.kind === 'knifeSlice') {
+      setKnifeDraft(null);
+      const cutDist = Math.hypot(op.endLocal.x - op.startLocal.x, op.endLocal.y - op.startLocal.y);
+      if (cutDist >= 6) {
+        let cutSummary = 0;
+        let createdIds: string[] = [];
+        onCommitDrawingMutation(activeLayerId, currentFrame, (cell) => {
+          const sub = toolConfig.activeSubLayer;
+          const res = sliceStrokesWithLine(
+            cell.art[sub],
+            selectedStrokeIds.length > 0 ? selectedStrokeIds : null,
+            op.startLocal,
+            op.endLocal,
+            {
+              keepSide: toolConfig.knifeKeepSide ?? 'both',
+              separateDistance: toolConfig.knifeSeparatePx ?? 12,
+              sceneW: scene.width,
+              sceneH: scene.height,
+            }
+          );
+          cutSummary = res.cutCount;
+          createdIds = res.createdIds;
+          if (res.cutCount === 0) return cell;
+          return {
+            ...cell,
+            art: { ...cell.art, [sub]: res.nextStrokes },
+          };
+        });
+        if (cutSummary > 0) {
+          if (createdIds.length > 0) onSelectStrokes(createdIds);
+          onStatusMessage(`Knife sliced ${cutSummary} stroke${cutSummary > 1 ? 's' : ''} cleanly`);
+        } else {
+          onStatusMessage('Knife line did not cross any stroke on active sub-layer');
+        }
+      }
+      return;
+    }
+
     if (op.kind === 'draw') {
+      if (rafPaintRef.current !== null) {
+        cancelAnimationFrame(rafPaintRef.current);
+        rafPaintRef.current = null;
+      }
+      liveStrokeRef.current = null;
       const raw = op.stroke.points;
       if (raw.length >= 1) {
         const smoothPasses = toolConfig.smoothing > 0.6 ? 2 : toolConfig.smoothing > 0.25 ? 1 : 0;
@@ -2556,13 +2897,21 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           raw.length > 3
             ? smoothStrokePoints(simplifyStrokePoints(raw, eps), smoothPasses, false)
             : raw;
-        const finalStroke: VectorStroke = { ...op.stroke, points: processed };
+        const targetLayer = scene.layers.find((l) => l.id === op.targetLayerId);
+        const { mat, inv } = getLayerMatrixPair(targetLayer);
+        const finalStroke = clampStrokeToCanvas(
+          { ...op.stroke, points: processed },
+          scene.width,
+          scene.height,
+          mat,
+          inv
+        );
         const strokesToCommit = buildSymmetryStrokeCopies(
           finalStroke,
           toolConfig.symmetry,
           scene.width * 0.5,
           scene.height * 0.5
-        );
+        ).map((st) => clampStrokeToCanvas(st, scene.width, scene.height, mat, inv));
         onCommitDrawingMutation(op.targetLayerId, currentFrame, (cell) => {
           const sub = toolConfig.activeSubLayer;
           return {
@@ -2580,13 +2929,20 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     }
 
     if (op.kind === 'shape') {
-      const finalShape = { ...op.stroke };
+      if (rafPaintRef.current !== null) {
+        cancelAnimationFrame(rafPaintRef.current);
+        rafPaintRef.current = null;
+      }
+      liveStrokeRef.current = null;
+      const targetLayer = scene.layers.find((l) => l.id === op.targetLayerId);
+      const { mat, inv } = getLayerMatrixPair(targetLayer);
+      const finalShape = clampStrokeToCanvas({ ...op.stroke }, scene.width, scene.height, mat, inv);
       const shapesToCommit = buildSymmetryStrokeCopies(
         finalShape,
         toolConfig.symmetry,
         scene.width * 0.5,
         scene.height * 0.5
-      );
+      ).map((st) => clampStrokeToCanvas(st, scene.width, scene.height, mat, inv));
       onCommitDrawingMutation(op.targetLayerId, currentFrame, (cell) => {
         const sub = toolConfig.activeSubLayer;
         return {

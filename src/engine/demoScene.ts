@@ -740,8 +740,8 @@ export const DEFAULT_LIBRARY_TEMPLATES: LibraryTemplate[] = [
   },
   {
     id: 'tpl-star',
-    name: 'Action Spark',
-    category: 'FX',
+    name: 'Star Emblem',
+    category: 'Prop',
     strokes: [
       {
         id: 'tpl_star_1',
@@ -925,20 +925,6 @@ export function createDemoScene(): AnimationScene {
     blendMode: 'multiply',
     exposures: fillExposures(totalFrames, () => '1'),
     drawings: { '1': buildGroundShadowCell() },
-    effect: {
-      type: 'blur',
-      enabled: true,
-      blurRadius: 5,
-      shadowOffsetX: 0,
-      shadowOffsetY: 4,
-      shadowColor: 'rgba(0,0,0,0.4)',
-      glowColor: '#F59E0B',
-      glowStrength: 8,
-      redScale: 1,
-      greenScale: 1,
-      blueScale: 1,
-      alphaScale: 0.7,
-    },
     keyframes: [
       { frame: 1, transform: { ...DEFAULT_TRANSFORM, z: 24, scaleX: 1, scaleY: 1, pivotX: 640, pivotY: 540 }, easing: { ...DEFAULT_EASING } },
       { frame: 12, transform: { ...DEFAULT_TRANSFORM, z: 24, scaleX: 0.68, scaleY: 0.68, opacity: 0.55, pivotX: 640, pivotY: 540 }, easing: { ...DEFAULT_EASING } },

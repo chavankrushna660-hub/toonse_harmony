@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -50,6 +50,9 @@ interface TimelinePanelProps {
   onToggleLayerLock: (layerId: string) => void;
   onToggleLayerSolo: (layerId: string) => void;
   onInsertKeyframe: () => void;
+  autoRecordMode?: boolean;
+  onToggleAutoRecordMode?: () => void;
+  onRecordKeyframeAndStep?: () => void;
   onToggleStopMotionKeyframe: () => void;
   onToggleShapeTween: () => void;
   onCreateBlankDrawing: () => void;
@@ -83,6 +86,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onToggleLayerLock,
   onToggleLayerSolo,
   onInsertKeyframe,
+  autoRecordMode = false,
+  onToggleAutoRecordMode,
+  onRecordKeyframeAndStep,
   onToggleStopMotionKeyframe,
   onToggleShapeTween,
   onCreateBlankDrawing,
@@ -90,9 +96,46 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onExtendExposure,
 }) => {
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const gridScrollRef = useRef<HTMLDivElement | null>(null);
   const [editingLayerId, setEditingLayerId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState<string>('');
-  const frames = Array.from({ length: scene.totalFrames }, (_, i) => i + 1);
+  const [scrollWindow, setScrollWindow] = useState<{ scrollLeft: number; viewportW: number }>({
+    scrollLeft: 0,
+    viewportW: 1200,
+  });
+
+  useEffect(() => {
+    const el = gridScrollRef.current;
+    if (!el) return;
+    const syncWidth = () => {
+      setScrollWindow((prev) =>
+        prev.viewportW === el.clientWidth ? prev : { ...prev, viewportW: el.clientWidth || 1200 }
+      );
+    };
+    syncWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    return undefined;
+  }, []);
+
+  // Horizontal window virtualization: renders only visible frames + small overscan buffer
+  // so 10,000+ frame / 100k-drawing projects keep a constant lightweight DOM (~50 cells/row).
+  const { visibleFrames, leftSpacerW, rightSpacerW } = useMemo(() => {
+    const overscan = 10;
+    const startIdx = Math.max(0, Math.floor(scrollWindow.scrollLeft / CELL_W) - overscan);
+    const visibleCount = Math.ceil(scrollWindow.viewportW / CELL_W) + overscan * 2;
+    const endIdx = Math.min(scene.totalFrames - 1, startIdx + visibleCount);
+    const list: number[] = [];
+    for (let i = startIdx; i <= endIdx; i++) list.push(i + 1);
+    return {
+      visibleFrames: list,
+      leftSpacerW: startIdx * CELL_W,
+      rightSpacerW: Math.max(0, (scene.totalFrames - 1 - endIdx) * CELL_W),
+    };
+  }, [scene.totalFrames, scrollWindow.scrollLeft, scrollWindow.viewportW]);
 
   const commitRename = (layerId: string) => {
     const trimmed = draftName.trim();
@@ -164,16 +207,48 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
           <div className="w-px h-4 bg-[var(--border-strong)] mx-1" />
 
+          {onToggleAutoRecordMode && (
+            <button
+              type="button"
+              data-testid="timeline-auto-rec-toggle"
+              onClick={onToggleAutoRecordMode}
+              title="Auto-Record Keyframe Mode: automatically records animated keyframes on every move/pose"
+              className={`h-7 px-2 rounded text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap border transition-colors ${
+                autoRecordMode
+                  ? 'bg-[#DC2626] border-[#EF4444] text-white'
+                  : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  autoRecordMode ? 'bg-white animate-pulse' : 'bg-[#EF4444]/60'
+                }`}
+              />
+              <span>Auto-Rec</span>
+            </button>
+          )}
           <button
             type="button"
+            data-testid="timeline-add-kf-btn"
             onClick={onInsertKeyframe}
             aria-label="Insert Keyframe"
-            title="Insert Keyframe (F6)"
-            className="h-7 px-2 rounded hover:bg-[var(--bg-hover)] text-[#F59E0B] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap"
+            title="Record / Add Keyframe on Current Frame (F6)"
+            className="h-7 px-2 rounded hover:bg-[var(--bg-hover)] text-[#F59E0B] text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
           >
             <Diamond className="w-3.5 h-3.5" />
-            <span>KF</span>
+            <span>+KF</span>
           </button>
+          {onRecordKeyframeAndStep && (
+            <button
+              type="button"
+              data-testid="timeline-kf-step-btn"
+              onClick={onRecordKeyframeAndStep}
+              title="Record Keyframe and advance +6 frames for next animation pose"
+              className="h-7 px-1.5 rounded bg-[#B45309]/25 hover:bg-[#D97706]/35 border border-[#F59E0B]/40 text-[#F59E0B] text-[10px] font-semibold whitespace-nowrap"
+            >
+              KF+6f
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggleStopMotionKeyframe}
@@ -428,6 +503,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     >
                       {layer.name}
                     </span>
+                    {layer.in3DSpace && (
+                      <span className="px-1 py-0.2 rounded bg-cyan-500/20 border border-cyan-400/40 text-[9px] font-mono font-semibold text-cyan-400 shrink-0">
+                        3D
+                      </span>
+                    )}
                   </button>
                 )}
 
@@ -501,12 +581,22 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           })}
         </div>
 
-        {/* Right Scrollable Frame Grid */}
-        <div className="flex-1 min-w-0 overflow-auto relative bg-[var(--bg-app)]">
+        {/* Right Scrollable Frame Grid (Virtualized for 100k-drawing scalability) */}
+        <div
+          ref={gridScrollRef}
+          onScroll={(e) => {
+            const sl = e.currentTarget.scrollLeft;
+            setScrollWindow((prev) =>
+              Math.abs(prev.scrollLeft - sl) < CELL_W * 0.5 ? prev : { ...prev, scrollLeft: sl }
+            );
+          }}
+          className="flex-1 min-w-0 overflow-auto relative bg-[var(--bg-app)]"
+        >
           <div style={{ width: `${scene.totalFrames * CELL_W}px` }} className="relative min-w-full">
             {/* Frame Ruler */}
             <div className="h-6 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex sticky top-0 z-20">
-              {frames.map((f) => {
+              {leftSpacerW > 0 && <div style={{ width: `${leftSpacerW}px` }} className="shrink-0" />}
+              {visibleFrames.map((f) => {
                 const isCur = f === currentFrame;
                 const isMajor = f === 1 || f % 5 === 0;
                 return (
@@ -528,6 +618,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   </button>
                 );
               })}
+              {rightSpacerW > 0 && <div style={{ width: `${rightSpacerW}px` }} className="shrink-0" />}
             </div>
 
             {/* Playhead vertical red indicator line */}
@@ -562,7 +653,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     </div>
                   )}
 
-                  {frames.map((f) => {
+                  {leftSpacerW > 0 && <div style={{ width: `${leftSpacerW}px` }} className="shrink-0" />}
+                  {visibleFrames.map((f) => {
                     const exp = layer.exposures[f];
                     const prevExp = layer.exposures[f - 1];
                     const isNewExp = Boolean(exp) && exp !== prevExp;
@@ -636,6 +728,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       </button>
                     );
                   })}
+                  {rightSpacerW > 0 && <div style={{ width: `${rightSpacerW}px` }} className="shrink-0" />}
                 </div>
               );
             })}

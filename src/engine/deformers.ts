@@ -440,6 +440,7 @@ export interface EvaluatedDeformerState {
   boneMode: 'bone' | 'gameBone' | 'shapeAware';
   curveRestTable: CurveSample[] | null;
   curvePosedTable: CurveSample[] | null;
+  curvePosed: CurveDeformerPose | null;
   curveRadius: number;
   envelopeRest: Point2D[] | null;
   envelopePosed: Point2D[] | null;
@@ -502,6 +503,7 @@ export function interpolateDeformerKeyframes(
   // Curve Deformer
   let curveRestTable: CurveSample[] | null = null;
   let curvePosedTable: CurveSample[] | null = null;
+  let curvePosed: CurveDeformerPose | null = null;
   let curveRadius = 150;
   if (layer.curveDeformer) {
     const cd = layer.curveDeformer;
@@ -529,6 +531,7 @@ export function interpolateDeformerKeyframes(
       pose.c1 = { x: pose.c1.x + masterOffset.x * 45, y: pose.c1.y + masterOffset.y * 25 };
       pose.p1 = { x: pose.p1.x + masterOffset.x * 65, y: pose.p1.y + masterOffset.y * 35 };
     }
+    curvePosed = pose;
     curvePosedTable = buildCurveFrameTable(pose.p0, pose.c0, pose.c1, pose.p1, 36);
   }
 
@@ -589,6 +592,7 @@ export function interpolateDeformerKeyframes(
     boneMode,
     curveRestTable,
     curvePosedTable,
+    curvePosed,
     curveRadius,
     envelopeRest,
     envelopePosed,

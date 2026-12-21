@@ -18,13 +18,12 @@ import { evaluateEasing, evaluateWorldTransform, getExposedDrawingId } from '../
 import {
   AnimationScene,
   BlendMode,
+  BooleanOpType,
   BrushPreset,
   CloseGapLevel,
   ColourPot,
   DeformerType,
   EasingCurve,
-  EffectType,
-  LayerEffectConfig,
   LibraryTemplate,
   LiquifyMode,
   MasterControllerState,
@@ -43,6 +42,10 @@ import {
   StudioToggle,
 } from './StudioControls';
 import { EditPencilIcon } from './ToolIcons';
+import {
+  BooleanAndUtilitiesBar,
+  RebuiltToolProperties,
+} from './RebuiltProToolsInspector';
 
 export type InspectorTab = 'tool' | 'colour' | 'layer' | 'library';
 
@@ -64,7 +67,6 @@ interface RightInspectorProps {
   onUpdateLayerTransform: (patch: Partial<Transform2D>) => void;
   onUpdateLayerBlendMode: (blendMode: BlendMode) => void;
   onUpdateLayerEasing: (easing: EasingCurve) => void;
-  onUpdateLayerEffect: (effect: LayerEffectConfig) => void;
   onDeleteBone: (boneId: string) => void;
   onUpdateBoneAngle: (boneId: string, angle: number) => void;
   onSetLayerDeformerMode: (mode: DeformerType) => void;
@@ -91,6 +93,17 @@ interface RightInspectorProps {
   onAddSelectedTo3DSpace?: () => void;
   onConvertLassoToSingleObject?: () => void;
   onInsertKeyframe?: () => void;
+  autoRecordMode?: boolean;
+  onToggleAutoRecordMode?: () => void;
+  onRecordKeyframeAndStep?: () => void;
+  onOpenExportStudio?: () => void;
+  // === AnimStudio & Pro Studio Tool Callbacks ===
+  mwpPointCount?: number;
+  onClearMwpPoints?: () => void;
+  onRegister360Angle?: (angle: number, label: string) => void;
+  onSet360Angle?: (angle: number) => void;
+  onCenterPivot?: () => void;
+  onRunBooleanOp?: (op: BooleanOpType) => void;
 }
 
 const BrushPresetItem: React.FC<{
@@ -166,7 +179,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onUpdateLayerTransform,
   onUpdateLayerBlendMode,
   onUpdateLayerEasing,
-  onUpdateLayerEffect,
   onDeleteBone,
   onUpdateBoneAngle,
   onSetLayerDeformerMode,
@@ -193,6 +205,16 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onAddSelectedTo3DSpace,
   onConvertLassoToSingleObject,
   onInsertKeyframe,
+  autoRecordMode = false,
+  onToggleAutoRecordMode,
+  onRecordKeyframeAndStep,
+  onOpenExportStudio,
+  mwpPointCount = 0,
+  onClearMwpPoints,
+  onRegister360Angle,
+  onSet360Angle,
+  onCenterPivot,
+  onRunBooleanOp,
 }) => {
   const [breakdownBias, setBreakdownBias] = useState(50);
   const [slidersOpen, setSlidersOpen] = useState(true);
@@ -242,21 +264,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
       onRenameDrawingCell(activeLayer.id, exposedId, trimmed);
     }
     setEditingDrawingName(false);
-  };
-
-  const defaultFx: LayerEffectConfig = activeLayer?.effect ?? {
-    type: 'blur',
-    enabled: false,
-    blurRadius: 6,
-    shadowOffsetX: 6,
-    shadowOffsetY: 8,
-    shadowColor: '#000000',
-    glowColor: '#F59E0B',
-    glowStrength: 10,
-    redScale: 1,
-    greenScale: 1,
-    blueScale: 1,
-    alphaScale: 0.7,
   };
 
   return (
@@ -516,12 +523,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               {onAddSelectedTo3DSpace && (
                 <button
                   type="button"
-                  disabled={isLocked}
+                  disabled={isLocked || Boolean(activeLayer.in3DSpace)}
                   data-testid="add-to-3d-space-btn"
                   onClick={onAddSelectedTo3DSpace}
                   className="h-7 px-2 rounded bg-[#0E7490] hover:bg-[#0891B2] text-white text-[10px] font-semibold truncate disabled:opacity-40"
                 >
-                  Add to 3D Space
+                  {activeLayer.in3DSpace ? 'In 3D Space' : 'Add to 3D Space'}
                 </button>
               )}
               {onConvertLassoToSingleObject && (
@@ -542,16 +549,80 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </div>
 
             {onInsertKeyframe && (
-              <button
-                type="button"
-                disabled={isLocked}
-                data-testid="selected-record-kf-btn"
-                onClick={onInsertKeyframe}
-                className="w-full h-7 rounded bg-[#B45309]/25 hover:bg-[#D97706]/35 border border-[#F59E0B]/45 text-[#B45309] dark:text-[#FDE68A] text-[10px] font-semibold disabled:opacity-40"
-              >
-                Record Animation Keyframe (F{currentFrame})
-              </button>
+              <div className="p-2 rounded-lg bg-[var(--bg-input)] border border-[#F59E0B]/35 space-y-1.5">
+                <div className="flex items-center justify-between gap-1.5">
+                  {onToggleAutoRecordMode ? (
+                    <button
+                      type="button"
+                      data-testid="inspector-auto-rec-toggle"
+                      onClick={onToggleAutoRecordMode}
+                      className={`h-6 px-2 rounded text-[10px] font-semibold flex items-center gap-1.5 border transition-colors ${
+                        autoRecordMode
+                          ? 'bg-[#DC2626] border-[#EF4444] text-white'
+                          : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          autoRecordMode ? 'bg-white animate-pulse' : 'bg-[#EF4444]/60'
+                        }`}
+                      />
+                      <span>{autoRecordMode ? 'Auto-Rec ON' : 'Auto-Rec OFF'}</span>
+                    </button>
+                  ) : (
+                    <span className="text-[10px] font-semibold text-[#F59E0B]">Animation Keyframes</span>
+                  )}
+                  <span
+                    data-testid="active-layer-kf-count"
+                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                      activeLayer.keyframes.length >= 2
+                        ? 'bg-[#16A34A]/20 text-[#16A34A] dark:text-[#4ADE80] font-semibold'
+                        : 'bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {activeLayer.keyframes.length} KF{activeLayer.keyframes.length === 1 ? '' : 's'}
+                    {activeLayer.keyframes.length >= 2 ? ' · Anim' : ''}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isLocked}
+                    data-testid="selected-record-kf-btn"
+                    onClick={onInsertKeyframe}
+                    className="h-7 px-2 rounded bg-[#B45309]/25 hover:bg-[#D97706]/35 border border-[#F59E0B]/45 text-[#B45309] dark:text-[#FDE68A] text-[10px] font-semibold disabled:opacity-40 truncate"
+                  >
+                    Record KF (F{currentFrame})
+                  </button>
+                  {onRecordKeyframeAndStep ? (
+                    <button
+                      type="button"
+                      disabled={isLocked}
+                      data-testid="selected-record-kf-next-btn"
+                      onClick={onRecordKeyframeAndStep}
+                      className="h-7 px-1.5 rounded bg-[#D97706] hover:bg-[#F59E0B] text-white text-[10px] font-semibold disabled:opacity-40 whitespace-nowrap"
+                    >
+                      Rec + Next (+6f)
+                    </button>
+                  ) : null}
+                </div>
+                {onOpenExportStudio && (
+                  <button
+                    type="button"
+                    data-testid="inspector-quick-export-btn"
+                    onClick={onOpenExportStudio}
+                    className="w-full h-6 rounded bg-[var(--accent)]/15 hover:bg-[var(--accent)]/25 border border-[var(--accent)]/40 text-[var(--accent)] text-[10px] font-semibold"
+                  >
+                    Export Animation Video
+                  </button>
+                )}
+              </div>
             )}
+
+            <BooleanAndUtilitiesBar
+              activeLayer={activeLayer}
+              onRunBooleanOp={onRunBooleanOp}
+            />
 
             {/* Rig Parent-Child Relationship Badge */}
             {(() => {
@@ -582,11 +653,11 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               );
             })()}
 
-            {/* Quick Drawing Parts Switcher */}
-            {scene.layers.filter((l) => l.type === 'drawing' || l.type === 'image').length > 1 && (
+            {/* Quick Drawing Parts Switcher (strictly 2D canvas layers only — never mixes 3D Space objects) */}
+            {scene.layers.filter((l) => (l.type === 'drawing' || l.type === 'image') && !l.in3DSpace).length > 1 && (
               <div className="flex flex-wrap gap-1 pt-0.5">
                 {scene.layers
-                  .filter((l) => l.type === 'drawing' || l.type === 'image')
+                  .filter((l) => (l.type === 'drawing' || l.type === 'image') && !l.in3DSpace)
                   .slice(0, 8)
                   .map((l) => {
                     const isCur = l.id === activeLayer.id;
@@ -778,6 +849,23 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 {toolConfig.activeTool}
               </span>
             </div>
+
+            {(toolConfig.activeTool === 'knife' ||
+              toolConfig.activeTool === 'pivot' ||
+              toolConfig.activeTool === 'mwpWarp' ||
+              toolConfig.activeTool === 'studio360' ||
+              toolConfig.activeTool === 'shapeStar') && (
+              <RebuiltToolProperties
+                activeLayer={activeLayer}
+                toolConfig={toolConfig}
+                mwpPointCount={mwpPointCount}
+                onChangeToolConfig={onChangeToolConfig}
+                onClearMwpPoints={onClearMwpPoints}
+                onRegister360Angle={onRegister360Angle}
+                onSet360Angle={onSet360Angle}
+                onCenterPivot={onCenterPivot}
+              />
+            )}
 
             {(toolConfig.activeTool === 'brush' ||
               toolConfig.activeTool === 'pencil' ||
@@ -1746,104 +1834,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 ))}
               </div>
             </div>
-
-            {/* Layer FX Node Settings */}
-            {activeLayer.type === 'drawing' && (
-              <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
-                <StudioToggle
-                  checked={defaultFx.enabled}
-                  disabled={isLocked}
-                  onChange={(c) => onUpdateLayerEffect({ ...defaultFx, enabled: c })}
-                  label="Layer FX (Blur / Glow / Shadow)"
-                />
-
-                {defaultFx.enabled && (
-                  <div className="space-y-2 p-2.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-                    <StudioSelect
-                      ariaLabel="Effect Type"
-                      compact
-                      disabled={isLocked}
-                      value={defaultFx.type}
-                      onChange={(v) => onUpdateLayerEffect({ ...defaultFx, type: v as EffectType })}
-                      options={[
-                        { value: 'blur', label: 'Gaussian Blur' },
-                        { value: 'shadow', label: 'Drop Shadow' },
-                        { value: 'glow', label: 'Outer Glow' },
-                        { value: 'hueSat', label: 'Hue / Saturation / Contrast' },
-                        { value: 'colorScale', label: 'Color Scale' },
-                        { value: 'transparency', label: 'Transparency FX' },
-                      ]}
-                    />
-
-                    {defaultFx.type === 'hueSat' && (
-                      <div className="space-y-2">
-                        <StudioSlider
-                          label="Hue Rotate"
-                          min={-180}
-                          max={180}
-                          disabled={isLocked}
-                          value={defaultFx.hueRotate ?? 0}
-                          formatValue={(v) => `${v}°`}
-                          onChange={(v) => onUpdateLayerEffect({ ...defaultFx, hueRotate: v })}
-                        />
-                        <StudioSlider
-                          label="Saturation"
-                          min={0}
-                          max={200}
-                          disabled={isLocked}
-                          value={Math.round((defaultFx.saturate ?? 1) * 100)}
-                          formatValue={(v) => `${v}%`}
-                          onChange={(v) => onUpdateLayerEffect({ ...defaultFx, saturate: v / 100 })}
-                        />
-                        <StudioSlider
-                          label="Contrast"
-                          min={50}
-                          max={200}
-                          disabled={isLocked}
-                          value={Math.round((defaultFx.contrast ?? 1) * 100)}
-                          formatValue={(v) => `${v}%`}
-                          onChange={(v) => onUpdateLayerEffect({ ...defaultFx, contrast: v / 100 })}
-                        />
-                      </div>
-                    )}
-
-                    {(defaultFx.type === 'blur' || defaultFx.type === 'shadow') && (
-                      <StudioSlider
-                        label="Blur Radius"
-                        min={0}
-                        max={30}
-                        disabled={isLocked}
-                        value={defaultFx.blurRadius}
-                        formatValue={(v) => `${v}px`}
-                        onChange={(v) => onUpdateLayerEffect({ ...defaultFx, blurRadius: v })}
-                      />
-                    )}
-
-                    {defaultFx.type === 'glow' && (
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] text-[var(--text-secondary)]">Glow Colour</span>
-                          <StudioColorButton
-                            value={defaultFx.glowColor}
-                            onChange={(hex) => onUpdateLayerEffect({ ...defaultFx, glowColor: hex })}
-                            ariaLabel="Glow Colour"
-                            align="right"
-                          />
-                        </div>
-                        <StudioSlider
-                          label="Glow Strength"
-                          min={2}
-                          max={24}
-                          disabled={isLocked}
-                          value={defaultFx.glowStrength}
-                          onChange={(v) => onUpdateLayerEffect({ ...defaultFx, glowStrength: v })}
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         )}
 

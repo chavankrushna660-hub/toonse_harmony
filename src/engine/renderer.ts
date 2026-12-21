@@ -20,12 +20,11 @@ import {
   hasActive3DTransform,
   mat4Identity,
   mat4Multiply,
-  mat4Translate,
   projectStrokePoints3D,
   projectWorldPoint3D,
   transformToMat4,
 } from './projection3d';
-import { computeDeterministic3DParticles } from './vfxAndObjects';
+import { MWPTransformPoint } from './animstudio/meshPuppetWrapEngine';
 import {
   applyHomographyToPoint,
   computeHomography3x3,
@@ -73,6 +72,8 @@ export interface StageRenderOverlays {
   curvePullHover?: Point2D | null;
   gradientDraft?: { start: Point2D; end: Point2D } | null;
   freeTransformPivotVisible?: boolean;
+  knifeDraft?: { start: Point2D; end: Point2D } | null;
+  mwpPoints?: MWPTransformPoint[];
   onImageLoaded?: () => void;
 }
 
@@ -245,15 +246,23 @@ function drawDrawingCell(
       ? new Set(layer.deformerTargetStrokeIds)
       : null;
 
+  const hasAnyDeformer =
+    deformState.posedBones.length > 0 ||
+    Boolean(deformState.curvePosedTable) ||
+    Boolean(deformState.envelopePosed) ||
+    Boolean(deformState.meshGrid && deformState.meshPosed) ||
+    deformState.puppetPins.length > 0;
+
   const subLayers = options?.onlySubLayer ? [options.onlySubLayer] : SUBLAYER_ORDER;
   for (const sub of subLayers) {
     const rawStrokes = resolveShapeTweenedStrokes(layer, frame, sub, cell.art[sub] || []);
     if (!rawStrokes || rawStrokes.length === 0) continue;
     for (const stroke of rawStrokes) {
-      const shouldDeform = !targetDeformSet || targetDeformSet.has(stroke.id);
+      const shouldDeform = hasAnyDeformer && (!targetDeformSet || targetDeformSet.has(stroke.id));
       let pts = shouldDeform
         ? applyAllDeformersToStrokePoints(stroke.points, deformState)
         : stroke.points;
+      const needsOverride = shouldDeform || Boolean(options?.homography) || Boolean(options?.project3D);
       if (options?.homography) {
         const H = options.homography;
         pts = pts.map((p) => {
@@ -276,9 +285,12 @@ function drawDrawingCell(
         adjustedStroke = { ...stroke, size: Math.max(0.8, stroke.size * p3.avgScale) };
       }
 
+      const customTint =
+        options?.tintOverride ?? (stroke.customColor ? stroke.customColor : undefined);
+
       renderVectorStroke(ctx, adjustedStroke, paletteMap, {
-        overridePoints: pts,
-        tintOverride: options?.tintOverride,
+        overridePoints: needsOverride ? pts : undefined,
+        tintOverride: customTint,
         opacityMultiplier: options?.opacityMultiplier,
         showInvisibleStrokes: options?.showInvisibleStrokes,
       });
@@ -440,9 +452,15 @@ export function renderSceneFrameToContext(
     (l) => (l.type === 'drawing' || l.type === 'image') && l.solo
   );
 
-  // Build render list with 3D world Z so Harmony Multiplane Depth Sorting works automatically!
+  // Build render list: STRICTLY exclude in3DSpace layers from 2D canvas views (camera & drawing)!
+  // 3D Space drawings NEVER appear on 2D canvas — 2D and 3D spaces are strictly unlinked.
+  const is2DCanvasView = workspaceView === 'camera' || workspaceView === 'drawing';
   const rawDrawingLayers = [...scene.layers]
-    .filter((l) => l.type === 'drawing' || l.type === 'image' || l.type === 'adjustment')
+    .filter((l) => {
+      if (l.type !== 'drawing' && l.type !== 'image' && l.type !== 'adjustment') return false;
+      if (is2DCanvasView && l.in3DSpace) return false;
+      return true;
+    })
     .reverse()
     .map((layer, stackIdx) => {
       const m3 = evaluateWorldMat4(layer, scene.layers, frame, scene.width, scene.height);
@@ -459,9 +477,11 @@ export function renderSceneFrameToContext(
 
   const mc = scene.masterController?.enabled ? scene.masterController : null;
 
-  // 1. Onion Skin pass
+  // 1. Onion Skin pass (strictly skip in3DSpace layers on 2D canvas)
   if (options?.onionSkin?.enabled && activeLayerId) {
-    const activeLayer = scene.layers.find((l) => l.id === activeLayerId && l.type === 'drawing');
+    const activeLayer = scene.layers.find(
+      (l) => l.id === activeLayerId && l.type === 'drawing' && !(is2DCanvasView && l.in3DSpace)
+    );
     if (activeLayer) {
       const os = options.onionSkin;
       const offsets: Array<{ f: number; tint?: string; dist: number }> = [];
@@ -584,29 +604,7 @@ export function renderSceneFrameToContext(
     targetCtx.globalCompositeOperation = layer.blendMode || 'source-over';
     let alpha = alphaOverride ?? world.opacity * (isDimmedByLightTable ? 0.25 : 1);
 
-    // Harmony / Photoshop Layer FX
-    if (layer.effect && layer.effect.enabled) {
-      const fx = layer.effect;
-      if (fx.type === 'blur' && fx.blurRadius > 0) {
-        targetCtx.filter = `blur(${fx.blurRadius}px)`;
-      } else if (fx.type === 'shadow') {
-        targetCtx.shadowColor = fx.shadowColor || 'rgba(0,0,0,0.45)';
-        targetCtx.shadowBlur = Math.max(4, fx.blurRadius);
-        targetCtx.shadowOffsetX = fx.shadowOffsetX;
-        targetCtx.shadowOffsetY = fx.shadowOffsetY;
-      } else if (fx.type === 'glow') {
-        targetCtx.shadowColor = fx.glowColor || '#F59E0B';
-        targetCtx.shadowBlur = Math.max(8, fx.glowStrength * 2);
-        targetCtx.shadowOffsetX = 0;
-        targetCtx.shadowOffsetY = 0;
-      } else if (fx.type === 'transparency') {
-        alpha *= fx.alphaScale;
-      } else if (fx.type === 'colorScale') {
-        targetCtx.filter = `brightness(${fx.redScale}) saturate(${fx.greenScale})`;
-      } else if (fx.type === 'hueSat') {
-        targetCtx.filter = `hue-rotate(${fx.hueRotate ?? 0}deg) saturate(${fx.saturate ?? 1}) contrast(${fx.contrast ?? 1})`;
-      }
-    }
+    // Pure studio rendering (zero VFX / blur / glow / shadow filters)
 
     const project3DConfig = usePerspective
       ? {
@@ -653,94 +651,6 @@ export function renderSceneFrameToContext(
       targetCtx.restore();
     }
 
-    // Keep 2D Drawing page pure flat 2D (no 3D VFX extrusion/particles on flat drawing desk)
-    const vfx3D = workspaceView === 'drawing' ? null : layer.vfx3D?.enabled ? layer.vfx3D : null;
-    const scaleZ = world.localTransform.scaleZ ?? 1;
-
-    // 3D VFX Rim Glow
-    if (vfx3D && vfx3D.glowIntensity > 0 && (!layer.effect || !layer.effect.enabled)) {
-      targetCtx.shadowColor = vfx3D.glowColor || '#38BDF8';
-      targetCtx.shadowBlur = Math.max(4, vfx3D.glowIntensity * 0.45);
-      targetCtx.shadowOffsetX = 0;
-      targetCtx.shadowOffsetY = 0;
-    }
-
-    // 3D VFX Extrude Depth Slices behind vector artwork
-    if (vfx3D && vfx3D.extrudeDepth > 0 && cell) {
-      const slices = Math.max(1, Math.min(10, Math.round((vfx3D.extrudeDepth * scaleZ) / 4)));
-      const totalDepth = vfx3D.extrudeDepth * scaleZ * 1.8;
-      for (let s = slices; s >= 1; s--) {
-        const zOff = (s / slices) * totalDepth;
-        if (project3DConfig) {
-          drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
-            tintOverride: '#1E293B',
-            opacityMultiplier: alpha * (0.18 + (1 - s / slices) * 0.22),
-            showInvisibleStrokes: false,
-            homography,
-            project3D: {
-              ...project3DConfig,
-              worldMat: mat4Multiply(project3DConfig.worldMat, mat4Translate(0, 0, zOff)),
-            },
-          });
-        } else {
-          targetCtx.save();
-          targetCtx.translate(s * 1.4, s * 1.4);
-          drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
-            tintOverride: '#1E293B',
-            opacityMultiplier: alpha * 0.22,
-            showInvisibleStrokes: false,
-            homography,
-          });
-          targetCtx.restore();
-        }
-      }
-    }
-
-    // 3D VFX Chromatic Aberration Split
-    if (vfx3D && vfx3D.chromaticAberration > 0 && cell) {
-      const shift = vfx3D.chromaticAberration * 0.7;
-      targetCtx.save();
-      targetCtx.globalCompositeOperation = 'screen';
-      if (project3DConfig) {
-        drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
-          tintOverride: '#EF4444',
-          opacityMultiplier: alpha * 0.4,
-          homography,
-          project3D: {
-            ...project3DConfig,
-            worldMat: mat4Multiply(project3DConfig.worldMat, mat4Translate(-shift, 0, -1)),
-          },
-        });
-        drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
-          tintOverride: '#06B6D4',
-          opacityMultiplier: alpha * 0.4,
-          homography,
-          project3D: {
-            ...project3DConfig,
-            worldMat: mat4Multiply(project3DConfig.worldMat, mat4Translate(shift, 0, -1)),
-          },
-        });
-      } else {
-        targetCtx.save();
-        targetCtx.translate(-shift, 0);
-        drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
-          tintOverride: '#EF4444',
-          opacityMultiplier: alpha * 0.4,
-          homography,
-        });
-        targetCtx.restore();
-        targetCtx.save();
-        targetCtx.translate(shift, 0);
-        drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
-          tintOverride: '#06B6D4',
-          opacityMultiplier: alpha * 0.4,
-          homography,
-        });
-        targetCtx.restore();
-      }
-      targetCtx.restore();
-    }
-
     if (cell) {
       drawDrawingCell(targetCtx, layer, frame, cell, paletteMap, deformState, {
         opacityMultiplier: alpha,
@@ -748,94 +658,6 @@ export function renderSceneFrameToContext(
         homography,
         project3D: project3DConfig,
       });
-    }
-
-    // 3D VFX Volumetric Light & Animated Particles (renders in Camera & Exported Video!)
-    if (vfx3D) {
-      const allLayerStrokes = cell
-        ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay]
-        : [];
-      const b = getStrokesBounds(allLayerStrokes) ?? {
-        minX: scene.width * 0.25,
-        minY: scene.height * 0.25,
-        maxX: scene.width * 0.75,
-        maxY: scene.height * 0.75,
-        width: scene.width * 0.5,
-        height: scene.height * 0.5,
-        cx: scene.width * 0.5,
-        cy: scene.height * 0.5,
-      };
-
-      if (vfx3D.lightIntensity > 2) {
-        const centerPt = project3DConfig
-          ? projectWorldPoint3D(
-              applyMat4ToPoint3D(project3DConfig.worldMat, { x: b.cx, y: b.cy, z: 0 }),
-              project3DConfig.camera,
-              project3DConfig.sceneW,
-              project3DConfig.sceneH,
-              project3DConfig.focalLength
-            )
-          : { x: b.cx, y: b.cy };
-        const angRad = ((vfx3D.lightAngle || -35) * Math.PI) / 180;
-        const grad = targetCtx.createRadialGradient(
-          centerPt.x + Math.cos(angRad) * 180,
-          centerPt.y + Math.sin(angRad) * 180,
-          10,
-          centerPt.x,
-          centerPt.y,
-          Math.max(160, Math.max(b.width, b.height) * 0.9)
-        );
-        grad.addColorStop(0, `rgba(255, 250, 225, ${(vfx3D.lightIntensity / 100) * 0.3})`);
-        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        targetCtx.save();
-        targetCtx.shadowBlur = 0;
-        targetCtx.globalCompositeOperation = 'screen';
-        targetCtx.fillStyle = grad;
-        targetCtx.beginPath();
-        targetCtx.arc(centerPt.x, centerPt.y, Math.max(160, Math.max(b.width, b.height)), 0, Math.PI * 2);
-        targetCtx.fill();
-        targetCtx.restore();
-      }
-
-      if (vfx3D.preset !== 'none') {
-        const particles = computeDeterministic3DParticles(vfx3D, frame, b);
-        targetCtx.save();
-        targetCtx.shadowBlur = 0;
-        targetCtx.globalCompositeOperation =
-          vfx3D.preset === 'snow' || vfx3D.preset === 'rain' ? 'source-over' : 'lighter';
-        for (const pt of particles) {
-          let sx = pt.x;
-          let sy = pt.y;
-          let sc = 1;
-          if (project3DConfig) {
-            const p3 = projectWorldPoint3D(
-              applyMat4ToPoint3D(project3DConfig.worldMat, { x: pt.x, y: pt.y, z: pt.z }),
-              project3DConfig.camera,
-              project3DConfig.sceneW,
-              project3DConfig.sceneH,
-              project3DConfig.focalLength
-            );
-            sx = p3.x;
-            sy = p3.y;
-            sc = p3.scale;
-          }
-          targetCtx.globalAlpha = Math.max(0.05, Math.min(1, pt.alpha * alpha));
-          targetCtx.fillStyle = pt.color;
-          targetCtx.strokeStyle = pt.color;
-          if (vfx3D.preset === 'rain' || vfx3D.preset === 'sparks') {
-            targetCtx.lineWidth = Math.max(1, pt.size * 0.7 * sc);
-            targetCtx.beginPath();
-            targetCtx.moveTo(sx, sy);
-            targetCtx.lineTo(sx - pt.vx * sc, sy - pt.vy * sc);
-            targetCtx.stroke();
-          } else {
-            targetCtx.beginPath();
-            targetCtx.arc(sx, sy, Math.max(1.2, pt.size * sc), 0, Math.PI * 2);
-            targetCtx.fill();
-          }
-        }
-        targetCtx.restore();
-      }
     }
 
     if (hasLiveHere && options?.liveStroke) {
@@ -865,14 +687,8 @@ export function renderSceneFrameToContext(
   for (const entry of rawDrawingLayers) {
     const { layer } = entry;
     if (!layer.visible) continue;
+    if (is2DCanvasView && layer.in3DSpace) continue;
     if (anySolo && !layer.solo && layer.type !== 'adjustment') continue;
-    if (
-      workspaceView === 'drawing' &&
-      layer.in3DSpace &&
-      layer.id !== activeLayerId
-    ) {
-      continue;
-    }
     if (
       workspaceView === 'drawing' &&
       activeLayerId &&
@@ -973,6 +789,8 @@ export function renderSceneFrameToContext(
       }
     }
   }
+
+  // Camera frame bounds restored cleanly
 }
 
 /**
@@ -1024,29 +842,33 @@ export function renderInteractiveStage(
   ctx.fillRect(0, 0, scene.width, scene.height);
   ctx.restore();
 
+  // STRICT CANVAS CLIPPING: Artwork can NEVER bleed or draw outside [0..scene.width, 0..scene.height]
+  // in either Camera view or Drawing view.
   ctx.save();
-  if (view.cameraMask && workspaceView === 'camera') {
-    ctx.beginPath();
-    ctx.rect(0, 0, scene.width, scene.height);
-    ctx.clip();
-  }
+  ctx.beginPath();
+  ctx.rect(0, 0, scene.width, scene.height);
+  ctx.clip();
 
-  renderSceneFrameToContext(ctx, scene, frame, {
-    workspaceView,
-    activeLayerId: overlays.activeLayerId,
-    onionSkin,
-    lightTable: view.lightTable,
-    showInvisibleStrokes: view.showStrokes,
-    transparentBg: view.checkerboardBg,
-    focalLength: view.focalLength,
-    liveStroke: overlays.liveStroke
-      ? {
-          layerId: overlays.activeLayerId,
-          subLayer: overlays.activeSubLayer,
-          stroke: overlays.liveStroke,
-        }
-      : null,
-  });
+  try {
+    renderSceneFrameToContext(ctx, scene, frame, {
+      workspaceView,
+      activeLayerId: overlays.activeLayerId,
+      onionSkin,
+      lightTable: view.lightTable,
+      showInvisibleStrokes: view.showStrokes,
+      transparentBg: view.checkerboardBg,
+      focalLength: view.focalLength,
+      liveStroke: overlays.liveStroke
+        ? {
+            layerId: overlays.activeLayerId,
+            subLayer: overlays.activeSubLayer,
+            stroke: overlays.liveStroke,
+          }
+        : null,
+    });
+  } catch (err) {
+    console.error('[ToonSe Render Guard] Frame render recovered:', err);
+  }
 
   if (view.showGrid) drawHarmonyFieldChart(ctx, scene.width, scene.height);
   if (view.showSafeAreas) drawSafeAreas(ctx, scene.width, scene.height);
@@ -1060,9 +882,9 @@ export function renderInteractiveStage(
   ctx.lineWidth = 1.5 / Math.max(0.2, view.zoom);
   ctx.strokeRect(0, 0, scene.width, scene.height);
 
-  // === Interactive Tool & Deformer Overlays (strictly hidden when active layer is locked) ===
+  // === Interactive Tool & Deformer Overlays (strictly hidden when active layer is locked or 3D-only) ===
   const activeLayer = scene.layers.find((l) => l.id === overlays.activeLayerId);
-  if (activeLayer && !activeLayer.locked) {
+  if (activeLayer && !activeLayer.locked && !activeLayer.in3DSpace) {
     const world = evaluateWorldTransform(activeLayer, scene.layers, frame);
     const mc = scene.masterController?.enabled && scene.masterController.targetLayerId === activeLayer.id
       ? { x: scene.masterController.x, y: scene.masterController.y }
@@ -1870,6 +1692,75 @@ export function renderInteractiveStage(
     ctx.lineTo(c.x + c.width, c.y + c.height / 3);
     ctx.moveTo(c.x, c.y + (c.height * 2) / 3);
     ctx.lineTo(c.x + c.width, c.y + (c.height * 2) / 3);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 11. Vector Knife Slice Preview Line
+  if (overlays.activeTool === 'knife' && overlays.knifeDraft) {
+    const { start, end } = overlays.knifeDraft;
+    ctx.save();
+    ctx.strokeStyle = '#EF4444';
+    ctx.lineWidth = 2.2 / Math.max(0.2, view.zoom);
+    ctx.setLineDash([7 / Math.max(0.2, view.zoom), 4 / Math.max(0.2, view.zoom)]);
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    ctx.lineTo(end.x, end.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#EF4444';
+    for (const pt of [start, end]) {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 4.5 / Math.max(0.2, view.zoom), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 12. AnimStudio Mesh Warp Puppet Wrap (MWP) Control Points Overlay
+  if (overlays.activeTool === 'mwpWarp' && overlays.mwpPoints && overlays.mwpPoints.length > 0 && activeLayer) {
+    const world = evaluateWorldTransform(activeLayer, scene.layers, frame);
+    ctx.save();
+    for (const mp of overlays.mwpPoints) {
+      const wp = applyMatrix(world.matrix, { x: mp.x, y: mp.y });
+      const rad = mp.radius || 140;
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+      ctx.lineWidth = 1.2 / Math.max(0.2, view.zoom);
+      ctx.setLineDash([5 / Math.max(0.2, view.zoom), 4 / Math.max(0.2, view.zoom)]);
+      ctx.beginPath();
+      ctx.arc(wp.x, wp.y, rad, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#F59E0B';
+      ctx.beginPath();
+      ctx.arc(wp.x, wp.y, 6 / Math.max(0.2, view.zoom), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#111318';
+      ctx.lineWidth = 1.6 / Math.max(0.2, view.zoom);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 14. AnimStudio Pivot Crosshair Overlay
+  if (overlays.activeTool === 'pivot' && activeLayer) {
+    const world = evaluateWorldTransform(activeLayer, scene.layers, frame);
+    const piv = applyMatrix(world.matrix, {
+      x: world.localTransform.pivotX || scene.width * 0.5,
+      y: world.localTransform.pivotY || scene.height * 0.5,
+    });
+    const r = 12 / Math.max(0.2, view.zoom);
+    ctx.save();
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth = 2 / Math.max(0.2, view.zoom);
+    ctx.beginPath();
+    ctx.arc(piv.x, piv.y, r * 0.65, 0, Math.PI * 2);
+    ctx.moveTo(piv.x - r, piv.y);
+    ctx.lineTo(piv.x + r, piv.y);
+    ctx.moveTo(piv.x, piv.y - r);
+    ctx.lineTo(piv.x, piv.y + r);
     ctx.stroke();
     ctx.restore();
   }

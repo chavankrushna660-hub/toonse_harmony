@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { ExportModal } from './components/ExportModal';
 import { GraphEditorView } from './components/GraphEditorView';
+import { MWPTransformHud } from './components/MWPTransformHud';
 import { NodeView } from './components/NodeView';
 import { ProStudioPanel } from './components/ProStudioPanel';
 import { InspectorTab, RightInspector } from './components/RightInspector';
@@ -19,6 +20,13 @@ import { TimelinePanel } from './components/TimelinePanel';
 import { ToolDock } from './components/ToolDock';
 import { TopBar } from './components/TopBar';
 import { XsheetView } from './components/XsheetView';
+import { findClosestView360 } from './engine/animstudio/math';
+import {
+  applyMWPToVectorStrokes,
+  initialMWPState,
+  MeshWarpPuppetState,
+} from './engine/animstudio/meshPuppetWrapEngine';
+import { computeVectorBoolean } from './engine/booleanEngine';
 import {
   computeBreakdownKeyframe,
   createEnvelopeFromBounds,
@@ -26,6 +34,7 @@ import {
 } from './engine/deformers';
 import { createBlankScene, createDemoScene } from './engine/demoScene';
 import { bakeSecondaryMotionKeyframes } from './engine/ikSolver';
+import { upsertLayerKeyframe } from './engine/keyframeEngine';
 import {
   cutStrokesByLasso,
   evaluateLayerStateAtFrame,
@@ -44,6 +53,7 @@ import {
   mapAudioPeaksToPhonemes,
   mapTextToPhonemeTimeline,
 } from './engine/proToolsEngine';
+import { loadSceneAsync, saveSceneAsync } from './engine/projectStore';
 import { getCachedImage, PixelSelectionMask } from './engine/rasterEngine';
 import {
   exportCurrentFramePng,
@@ -51,7 +61,6 @@ import {
   exportSceneVideo,
   exportSpriteSheetPng,
   loadSceneFromLocalStorage,
-  saveSceneToLocalStorage,
 } from './engine/storage';
 import {
   AdjustmentKind,
@@ -59,6 +68,7 @@ import {
   AnimationScene,
   BlendMode,
   BoneNode,
+  BooleanOpType,
   BrushPreset,
   ColourPot,
   CurveDeformerPose,
@@ -67,9 +77,7 @@ import {
   DeformerType,
   DrawingCell,
   EasingCurve,
-  Layer3DVfxConfig,
   LayerCompPreset,
-  LayerEffectConfig,
   LibraryTemplate,
   MasterControllerState,
   OnionSkinConfig,
@@ -86,7 +94,6 @@ import {
 } from './engine/types';
 import {
   buildClosedGapFillStrokes,
-  DEFAULT_3D_VFX,
   extractSelectedDrawingFor3DSpace,
   mergeLassoSelectedIntoSingleObject,
   returnLayerToFlat2D,
@@ -94,11 +101,7 @@ import {
 
 type MobileSheet = null | 'tools' | 'tool' | 'colour' | 'timeline' | 'layer' | 'proStudio';
 
-const MAX_HISTORY = 40;
-
-function cloneScene(s: AnimationScene): AnimationScene {
-  return JSON.parse(JSON.stringify(s));
-}
+const MAX_HISTORY = 50;
 
 export default function App() {
   const [scene, setScene] = useState<AnimationScene>(() => {
@@ -123,6 +126,7 @@ export default function App() {
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [loopPlayback, setLoopPlayback] = useState(true);
+  const [autoRecordMode, setAutoRecordMode] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('tool');
   const [mobileSheet, setMobileSheet] = useState<MobileSheet>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -161,6 +165,13 @@ export default function App() {
     y: number;
     width: number;
     height: number;
+  } | null>(null);
+  const [mwpState2D, setMwpState2D] = useState<MeshWarpPuppetState>(initialMWPState);
+  const mwpBaseline2DRef = useRef<{
+    layerId: string;
+    frame: number;
+    cellId: string;
+    art: DrawingCell['art'];
   } | null>(null);
 
   const [toolConfig, setToolConfig] = useState<ToolConfig>(() => {
@@ -238,21 +249,37 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setStatusToast(null), 2400);
   }, []);
 
-  // Debounced localStorage autosave
+  // Async IndexedDB hydration for large projects (supports 100k+ drawings without blocking startup)
+  useEffect(() => {
+    let cancelled = false;
+    void loadSceneAsync().then((stored) => {
+      if (!cancelled && stored) {
+        setScene(stored);
+        const first2D = stored.layers.find((l) => l.type === 'drawing' && !l.in3DSpace);
+        if (first2D) setActiveLayerId(first2D.id);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Debounced non-blocking IndexedDB autosave (zero main-thread jank on massive scenes)
   useEffect(() => {
     const id = window.setTimeout(() => {
-      saveSceneToLocalStorage(scene);
-    }, 600);
+      void saveSceneAsync(scene);
+    }, 900);
     return () => window.clearTimeout(id);
   }, [scene]);
 
-  // Helper to commit an undoable scene mutation
+  // O(1) structural-sharing undoable scene mutation (zero deep JSON clone overhead — scales to 100k drawings!)
   const commitSceneChange = useCallback(
     (updater: (prev: AnimationScene) => AnimationScene, recordHistory = true) => {
       setScene((prev) => {
         const next = updater(prev);
+        if (next === prev) return prev;
         if (recordHistory) {
-          setHistoryPast((past) => [...past.slice(-(MAX_HISTORY - 1)), cloneScene(prev)]);
+          setHistoryPast((past) => [...past.slice(-(MAX_HISTORY - 1)), prev]);
           setHistoryFuture([]);
         }
         return next;
@@ -266,7 +293,7 @@ export default function App() {
       if (past.length === 0) return past;
       const previous = past[past.length - 1];
       setScene((cur) => {
-        setHistoryFuture((f) => [cloneScene(cur), ...f.slice(0, MAX_HISTORY - 1)]);
+        setHistoryFuture((f) => [cur, ...f.slice(0, MAX_HISTORY - 1)]);
         return previous;
       });
       return past.slice(0, -1);
@@ -278,12 +305,43 @@ export default function App() {
       if (future.length === 0) return future;
       const next = future[0];
       setScene((cur) => {
-        setHistoryPast((p) => [...p.slice(-(MAX_HISTORY - 1)), cloneScene(cur)]);
+        setHistoryPast((p) => [...p.slice(-(MAX_HISTORY - 1)), cur]);
         return next;
       });
       return future.slice(1);
     });
   }, []);
+
+  // Strict 2D <-> 3D Workspace Switching: NEVER link 2D canvas and 3D Space layers!
+  const handleChangeWorkspaceView = useCallback(
+    (nextView: WorkspaceView) => {
+      setWorkspaceView(nextView);
+      if (nextView === 'camera' || nextView === 'drawing') {
+        const cur = scene.layers.find((l) => l.id === activeLayerId);
+        if (!cur || cur.in3DSpace) {
+          const fallback2D =
+            scene.layers.find((l) => l.type === 'drawing' && !l.in3DSpace) ??
+            scene.layers.find((l) => !l.in3DSpace);
+          if (fallback2D) {
+            setActiveLayerId(fallback2D.id);
+            setSelectedStrokeIds([]);
+          }
+        }
+      } else if (nextView === 'stage3d') {
+        const cur = scene.layers.find((l) => l.id === activeLayerId);
+        if (!cur || !cur.in3DSpace) {
+          const first3D = scene.layers.find(
+            (l) => (l.type === 'drawing' || l.type === 'image') && l.in3DSpace
+          );
+          if (first3D) {
+            setActiveLayerId(first3D.id);
+            setSelectedStrokeIds([]);
+          }
+        }
+      }
+    },
+    [activeLayerId, scene.layers]
+  );
 
   // Playback loop + Audio sync
   useEffect(() => {
@@ -360,7 +418,7 @@ export default function App() {
     [commitSceneChange]
   );
 
-  // Upsert keyframe transform or bone angles at current frame
+  // Upsert keyframe transform or bone angles at current frame (always auto-anchors Frame 1 so animation visibly plays!)
   const handleUpdateLayerKeyframe = useCallback(
     (
       layerId: string,
@@ -376,62 +434,54 @@ export default function App() {
           if (layer.id !== layerId || layer.locked) return layer;
           const evaluated = evaluateLayerStateAtFrame(layer.keyframes, frame);
           const patch = updater(evaluated.transform, evaluated.boneAngles);
-          const nextTransform: Transform2D = {
-            ...evaluated.transform,
-            ...(patch.transform ?? {}),
-          };
-          const nextBones: Record<string, number> = {
-            ...evaluated.boneAngles,
-            ...(patch.boneAngles ?? {}),
-          };
-
-          const existingIdx = layer.keyframes.findIndex((k) => k.frame === frame);
-          const nextKfs = [...layer.keyframes];
-          if (existingIdx >= 0) {
-            nextKfs[existingIdx] = {
-              ...nextKfs[existingIdx],
-              transform: nextTransform,
-              boneAngles: nextBones,
-            };
-          } else {
-            nextKfs.push({
-              frame,
-              transform: nextTransform,
-              easing: { ...DEFAULT_EASING },
-              boneAngles: nextBones,
-            });
-            nextKfs.sort((a, b) => a.frame - b.frame);
-          }
-          return { ...layer, keyframes: nextKfs };
+          return upsertLayerKeyframe(layer, frame, patch, { anchorFrameOne: true });
         }),
       }), false);
     },
     [commitSceneChange]
   );
 
+  // Record / Add full keyframe at currentFrame (captures transform + bones + all deformers, auto-anchors Frame 1!)
   const handleInsertKeyframe = useCallback(() => {
     if (!activeLayer || activeLayer.locked) return;
+    let totalKfs = activeLayer.keyframes.length;
     commitSceneChange((prev) => ({
       ...prev,
       layers: prev.layers.map((layer) => {
         if (layer.id !== activeLayer.id || layer.locked) return layer;
-        if (layer.keyframes.some((k) => k.frame === currentFrame)) return layer;
-        const evalState = evaluateLayerStateAtFrame(layer.keyframes, currentFrame);
-        return {
-          ...layer,
-          keyframes: [
-            ...layer.keyframes,
-            {
-              frame: currentFrame,
-              transform: evalState.transform,
-              boneAngles: evalState.boneAngles,
-              easing: { ...DEFAULT_EASING },
-            },
-          ].sort((a, b) => a.frame - b.frame),
-        };
+        const nextLayer = upsertLayerKeyframe(
+          layer,
+          currentFrame,
+          {},
+          { anchorFrameOne: true, snapshotDeformers: true }
+        );
+        totalKfs = nextLayer.keyframes.length;
+        return nextLayer;
       }),
     }));
-    showToast(`Inserted keyframe on Frame ${currentFrame}`);
+    showToast(`Recorded keyframe at Frame ${currentFrame} (${totalKfs} KFs)`);
+  }, [activeLayer, commitSceneChange, currentFrame, showToast]);
+
+  // Auto-Record Mode helper: record current frame's keyframe and jump +6 frames ready for the next pose!
+  const handleRecordKeyframeAndStep = useCallback(() => {
+    if (!activeLayer || activeLayer.locked) return;
+    const step = 6;
+    const nextFrame = currentFrame + step;
+    commitSceneChange((prev) => ({
+      ...prev,
+      totalFrames: Math.max(prev.totalFrames, nextFrame),
+      layers: prev.layers.map((layer) => {
+        if (layer.id !== activeLayer.id || layer.locked) return layer;
+        return upsertLayerKeyframe(
+          layer,
+          currentFrame,
+          {},
+          { anchorFrameOne: true, snapshotDeformers: true }
+        );
+      }),
+    }));
+    setCurrentFrame(nextFrame);
+    showToast(`Recorded KF at F${currentFrame} → moved to F${nextFrame} (move/pose to animate)`);
   }, [activeLayer, commitSceneChange, currentFrame, showToast]);
 
   const handleToggleStopMotionKeyframe = useCallback(() => {
@@ -506,22 +556,7 @@ export default function App() {
         ...prev,
         layers: prev.layers.map((layer) => {
           if (layer.id !== layerId || layer.locked) return layer;
-          const evaluated = evaluateLayerStateAtFrame(layer.keyframes, frame);
-          const idx = layer.keyframes.findIndex((k) => k.frame === frame);
-          const nextKfs = [...layer.keyframes];
-          if (idx >= 0) {
-            nextKfs[idx] = { ...nextKfs[idx], ...patch };
-          } else {
-            nextKfs.push({
-              frame,
-              transform: evaluated.transform,
-              boneAngles: evaluated.boneAngles,
-              easing: { ...DEFAULT_EASING },
-              ...patch,
-            });
-            nextKfs.sort((a, b) => a.frame - b.frame);
-          }
-          return { ...layer, keyframes: nextKfs };
+          return upsertLayerKeyframe(layer, frame, patch, { anchorFrameOne: true });
         }),
       }), false);
     },
@@ -1233,19 +1268,22 @@ export default function App() {
           const decoded = await audioCtx.decodeAudioData(buf);
           const channel = decoded.getChannelData(0);
           const buckets = Math.max(24, scene.totalFrames * 2);
-          const step = Math.max(1, Math.floor(channel.length / buckets));
-          peaks = [];
-          for (let i = 0; i < buckets; i++) {
-            let max = 0;
-            for (let j = 0; j < step; j++) {
-              const v = Math.abs(channel[i * step + j] || 0);
-              if (v > max) max = v;
+          const block = Math.max(1, Math.floor(channel.length / buckets));
+          const computed: number[] = [];
+          for (let b = 0; b < buckets; b++) {
+            let maxVal = 0;
+            const start = b * block;
+            const end = Math.min(channel.length, start + block);
+            for (let i = start; i < end; i++) {
+              const v = Math.abs(channel[i]);
+              if (v > maxVal) maxVal = v;
             }
-            peaks.push(max);
+            computed.push(maxVal);
           }
+          peaks = computed;
           audioCtx.close();
         } catch {
-          // Fallback waveform already set
+          // Keep fallback waveform bars if audio decode is unavailable
         }
 
         const audioLayer: StudioLayer = {
@@ -1271,7 +1309,7 @@ export default function App() {
           ...prev,
           layers: [...prev.layers, audioLayer],
         }));
-        showToast(`Imported audio track "${audioLayer.name}"`);
+        showToast(`Imported audio "${audioLayer.name}"`);
       };
       reader.readAsDataURL(file);
     },
@@ -1745,21 +1783,394 @@ export default function App() {
     showToast,
   ]);
 
-  const handleUpdateLayer3DVfx = useCallback(
-    (layerId: string, patch: Partial<Layer3DVfxConfig>) => {
+  // === 2D AnimStudio Mesh Warp Puppet Wrap (MWP) Handlers ===
+  const applyMwp2DPreview = useCallback(
+    (nextMwp: MeshWarpPuppetState) => {
+      const target = scene.layers.find((l) => l.id === activeLayerId);
+      if (!target || target.type !== 'drawing' || target.locked || target.in3DSpace) return;
+      const cellId = getExposedDrawingId(target, currentFrame);
+      const cell = cellId ? target.drawings[cellId] : undefined;
+      if (!cell || !cellId) return;
+
+      if (
+        !mwpBaseline2DRef.current ||
+        mwpBaseline2DRef.current.layerId !== target.id ||
+        mwpBaseline2DRef.current.frame !== currentFrame ||
+        mwpBaseline2DRef.current.cellId !== cellId
+      ) {
+        mwpBaseline2DRef.current = {
+          layerId: target.id,
+          frame: currentFrame,
+          cellId,
+          art: JSON.parse(JSON.stringify(cell.art)) as DrawingCell['art'],
+        };
+      }
+
+      const base = mwpBaseline2DRef.current.art;
+      const netVal = nextMwp.hudIncrementValue - nextMwp.hudDecrementValue;
+      const ptsWithRadius = nextMwp.transformPoints.map((p) => ({
+        ...p,
+        radius: nextMwp.influenceRadius,
+      }));
+      const warpSub = (strokes: VectorStroke[]): VectorStroke[] => {
+        if (ptsWithRadius.length === 0 || netVal === 0) return strokes;
+        if (selectedStrokeIds.length === 0) {
+          return applyMWPToVectorStrokes(
+            strokes,
+            ptsWithRadius,
+            nextMwp.hudTransformProperty,
+            netVal,
+            nextMwp.hudAxis,
+            scene.width,
+            scene.height
+          );
+        }
+        const selSet = new Set(selectedStrokeIds);
+        return strokes.map((s) =>
+          selSet.has(s.id)
+            ? applyMWPToVectorStrokes(
+                [s],
+                ptsWithRadius,
+                nextMwp.hudTransformProperty,
+                netVal,
+                nextMwp.hudAxis,
+                scene.width,
+                scene.height
+              )[0]
+            : s
+        );
+      };
+      const warpedArt: DrawingCell['art'] = {
+        overlay: warpSub(base.overlay),
+        line: warpSub(base.line),
+        colour: warpSub(base.colour),
+        underlay: warpSub(base.underlay),
+      };
+
       setScene((prev) => ({
         ...prev,
         layers: prev.layers.map((l) =>
-          l.id === layerId && !l.locked
+          l.id === target.id && l.drawings[cellId]
             ? {
                 ...l,
-                vfx3D: { ...DEFAULT_3D_VFX, ...(l.vfx3D || {}), ...patch },
+                drawings: {
+                  ...l.drawings,
+                  [cellId]: { ...l.drawings[cellId], art: warpedArt },
+                },
               }
             : l
         ),
       }));
     },
-    []
+    [activeLayerId, currentFrame, scene.height, scene.layers, scene.width, selectedStrokeIds]
+  );
+
+  const handlePatchMwp2D = useCallback(
+    (patch: Partial<MeshWarpPuppetState>) => {
+      setMwpState2D((prev) => {
+        const next: MeshWarpPuppetState = { ...prev, ...patch };
+        if (next.transformPoints.length > 0) {
+          applyMwp2DPreview(next);
+        }
+        return next;
+      });
+    },
+    [applyMwp2DPreview]
+  );
+
+  const handleAddMwp2DPoint = useCallback(
+    (pt: Point2D) => {
+      setMwpState2D((prev) => {
+        if (prev.isDeleteMode) {
+          let bestIdx = -1;
+          let bestD = 32;
+          prev.transformPoints.forEach((p, idx) => {
+            const d = Math.hypot(p.x - pt.x, p.y - pt.y);
+            if (d < bestD) {
+              bestD = d;
+              bestIdx = idx;
+            }
+          });
+          if (bestIdx < 0) return prev;
+          const next = {
+            ...prev,
+            transformPoints: prev.transformPoints.filter((_, idx) => idx !== bestIdx),
+          };
+          applyMwp2DPreview(next);
+          return next;
+        }
+        const next: MeshWarpPuppetState = {
+          ...prev,
+          transformPoints: [
+            ...prev.transformPoints,
+            {
+              id: `mwp2d_${Date.now().toString(36)}_${prev.transformPoints.length}`,
+              x: pt.x,
+              y: pt.y,
+              radius: prev.influenceRadius,
+            },
+          ],
+        };
+        if (next.hudIncrementValue - next.hudDecrementValue !== 0) {
+          applyMwp2DPreview(next);
+        }
+        return next;
+      });
+      showToast('Updated Mesh Warp (MWP) control point — use sliders to deform');
+    },
+    [applyMwp2DPreview, showToast]
+  );
+
+  const handleDeleteMwp2DPointAt = useCallback(
+    (pt: Point2D) => {
+      setMwpState2D((prev) => {
+        if (prev.transformPoints.length === 0) return prev;
+        let bestIdx = -1;
+        let bestD = 32;
+        prev.transformPoints.forEach((p, idx) => {
+          const d = Math.hypot(p.x - pt.x, p.y - pt.y);
+          if (d < bestD) {
+            bestD = d;
+            bestIdx = idx;
+          }
+        });
+        if (bestIdx < 0) return prev;
+        const next: MeshWarpPuppetState = {
+          ...prev,
+          transformPoints: prev.transformPoints.filter((_, idx) => idx !== bestIdx),
+        };
+        applyMwp2DPreview(next);
+        return next;
+      });
+    },
+    [applyMwp2DPreview]
+  );
+
+  const handleResetMwp2D = useCallback(() => {
+    const base = mwpBaseline2DRef.current;
+    if (base) {
+      setScene((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === base.layerId && l.drawings[base.cellId]
+            ? {
+                ...l,
+                drawings: {
+                  ...l.drawings,
+                  [base.cellId]: {
+                    ...l.drawings[base.cellId],
+                    art: JSON.parse(JSON.stringify(base.art)) as DrawingCell['art'],
+                  },
+                },
+              }
+            : l
+        ),
+      }));
+    }
+    setMwpState2D((prev) => ({ ...prev, hudIncrementValue: 0, hudDecrementValue: 0 }));
+    showToast('Reset Mesh Warp sliders');
+  }, [showToast]);
+
+  const handleClearMwp2D = useCallback(() => {
+    const base = mwpBaseline2DRef.current;
+    if (base) {
+      setScene((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === base.layerId && l.drawings[base.cellId]
+            ? {
+                ...l,
+                drawings: {
+                  ...l.drawings,
+                  [base.cellId]: {
+                    ...l.drawings[base.cellId],
+                    art: JSON.parse(JSON.stringify(base.art)) as DrawingCell['art'],
+                  },
+                },
+              }
+            : l
+        ),
+      }));
+    }
+    mwpBaseline2DRef.current = null;
+    setMwpState2D(initialMWPState);
+    showToast('Cleared Mesh Warp control points');
+  }, [showToast]);
+
+  const handleBakeMwp2D = useCallback(() => {
+    if (mwpState2D.transformPoints.length === 0) return;
+    const base = mwpBaseline2DRef.current;
+    if (base) {
+      const target = scene.layers.find((l) => l.id === base.layerId);
+      const cell = target?.drawings[base.cellId];
+      if (cell) {
+        const finalArt = JSON.parse(JSON.stringify(cell.art)) as DrawingCell['art'];
+        commitSceneChange((prev) => ({
+          ...prev,
+          layers: prev.layers.map((l) =>
+            l.id === base.layerId && l.drawings[base.cellId]
+              ? {
+                  ...l,
+                  drawings: {
+                    ...l.drawings,
+                    [base.cellId]: { ...l.drawings[base.cellId], art: finalArt },
+                  },
+                }
+              : l
+          ),
+        }));
+      }
+    }
+    mwpBaseline2DRef.current = null;
+    setMwpState2D((prev) => ({ ...prev, hudIncrementValue: 0, hudDecrementValue: 0 }));
+    showToast('Baked Mesh Warp deformation into drawing');
+  }, [commitSceneChange, mwpState2D.transformPoints.length, scene.layers, showToast]);
+
+  // === AnimStudio Pivot Anchor & 360° Studio Handlers ===
+  const handleSetLayerPivot = useCallback(
+    (x: number, y: number) => {
+      if (!activeLayer || activeLayer.locked || activeLayer.rigLocked) return;
+      handleUpdateLayerKeyframe(activeLayer.id, currentFrame, () => ({
+        transform: { pivotX: x, pivotY: y },
+      }));
+    },
+    [activeLayer, currentFrame, handleUpdateLayerKeyframe]
+  );
+
+  const handleCenterPivot = useCallback(() => {
+    if (!activeLayer || activeLayer.locked || activeLayer.rigLocked) return;
+    const cellId = getExposedDrawingId(activeLayer, currentFrame);
+    const cell = cellId ? activeLayer.drawings[cellId] : undefined;
+    const allStrokes = cell
+      ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay]
+      : [];
+    const bounds = getStrokesBounds(allStrokes);
+    const cx = Number((bounds?.cx ?? scene.width * 0.5).toFixed(1));
+    const cy = Number((bounds?.cy ?? scene.height * 0.5).toFixed(1));
+    handleSetLayerPivot(cx, cy);
+    showToast(`Centered pivot anchor at (${Math.round(cx)}, ${Math.round(cy)})`);
+  }, [activeLayer, currentFrame, handleSetLayerPivot, scene.height, scene.width, showToast]);
+
+  const handleRegister360Angle = useCallback(
+    (angle: number, label: string) => {
+      if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked) {
+        showToast('Select an unlocked Drawing layer to bind a 360° angle');
+        return;
+      }
+      const normAngle = ((angle % 360) + 360) % 360;
+      const cellId = getExposedDrawingId(activeLayer, currentFrame) ?? '1';
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => {
+          if (l.id !== activeLayer.id) return l;
+          const prevSlots = (l.views360 ?? []).filter((v) => v.angle !== normAngle);
+          return {
+            ...l,
+            currentAngle360: normAngle,
+            views360: [
+              ...prevSlots,
+              { id: `v360_${normAngle}`, angle: normAngle, label, drawingId: cellId },
+            ].sort((a, b) => a.angle - b.angle),
+          };
+        }),
+      }));
+      showToast(`Bound Drawing #${cellId} to ${normAngle}° (${label})`);
+    },
+    [activeLayer, commitSceneChange, currentFrame, showToast]
+  );
+
+  const handleSet360Angle = useCallback(
+    (angle: number) => {
+      if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked) return;
+      const normAngle = ((angle % 360) + 360) % 360;
+      const closest = findClosestView360(activeLayer.views360 ?? [], normAngle);
+      commitSceneChange(
+        (prev) => ({
+          ...prev,
+          layers: prev.layers.map((l) => {
+            if (l.id !== activeLayer.id) return l;
+            return {
+              ...l,
+              currentAngle360: normAngle,
+              exposures: closest
+                ? { ...l.exposures, [currentFrame]: closest.drawingId }
+                : l.exposures,
+            };
+          }),
+        }),
+        false
+      );
+    },
+    [activeLayer, commitSceneChange, currentFrame]
+  );
+
+  // === 3D Space Direct Tool, Deformer, Boolean & 3D Props Handlers ===
+  const handleUpdateLayer3DDirect = useCallback(
+    (layerId: string, updater: (layer: StudioLayer) => StudioLayer) => {
+      commitSceneChange((prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) => (l.id === layerId && !l.locked ? updater(l) : l)),
+      }));
+    },
+    [commitSceneChange]
+  );
+
+  const handleUpdateLayerKeyframe3D = useCallback(
+    (
+      layerId: string,
+      updater: (layer: StudioLayer) => {
+        transform?: Partial<Transform2D>;
+        boneAngles?: Record<string, number>;
+        curvePose?: CurveDeformerPose;
+        envelopePoints?: Point2D[];
+        meshVertices?: Point2D[];
+        puppetPinOffsets?: Record<string, { dx: number; dy: number; rot?: number }>;
+      }
+    ) => {
+      commitSceneChange(
+        (prev) => ({
+          ...prev,
+          layers: prev.layers.map((layer) => {
+            if (layer.id !== layerId || layer.locked) return layer;
+            const patch = updater(layer);
+            return upsertLayerKeyframe(layer, currentFrame, patch, { anchorFrameOne: true });
+          }),
+        }),
+        false
+      );
+    },
+    [commitSceneChange, currentFrame]
+  );
+
+  const handleRunBooleanOp3D = useCallback(
+    (layerId: string, op: BooleanOpType) => {
+      const target = scene.layers.find((l) => l.id === layerId);
+      if (!target || target.type !== 'drawing' || target.locked) return;
+      const cellId = getExposedDrawingId(target, currentFrame);
+      const cell = cellId ? target.drawings[cellId] : null;
+      const strokes = cell ? cell.art.line : [];
+      const pair = strokes.slice(-2);
+      if (pair.length < 2) {
+        showToast('Draw at least 2 shapes on this 3D Space card for Booleans');
+        return;
+      }
+      const [strokeA, strokeB] = pair;
+      const res = computeVectorBoolean(strokeA, strokeB, op, scene.width, scene.height);
+      if (!res || res.strokes.length === 0) {
+        showToast(`Boolean ${op} produced an empty region — overlap 2 shapes`);
+        return;
+      }
+      const removeSet = new Set([strokeA.id, strokeB.id]);
+      handleCommitDrawingMutation(target.id, currentFrame, (c) => ({
+        ...c,
+        art: {
+          ...c.art,
+          line: [...c.art.line.filter((s) => !removeSet.has(s.id)), ...res.strokes],
+        },
+      }));
+      showToast(`Applied Boolean ${op.toUpperCase()} in 3D Space`);
+    },
+    [currentFrame, handleCommitDrawingMutation, scene.height, scene.layers, scene.width, showToast]
   );
 
   const handleColorFill3DLayer = useCallback(
@@ -2426,6 +2837,14 @@ export default function App() {
         setToolConfig((c) => ({ ...c, activeTool: 'puppetWarp' }));
         return;
       }
+      if (e.shiftKey && e.key.toLowerCase() === 'm') {
+        setToolConfig((c) => ({ ...c, activeTool: 'mwpWarp' }));
+        return;
+      }
+      if (e.shiftKey && (e.key === '3' || e.key === '#')) {
+        setToolConfig((c) => ({ ...c, activeTool: 'studio360' }));
+        return;
+      }
       if (e.shiftKey && e.key.toLowerCase() === 'k') {
         setViewSettings((v) => ({ ...v, showStrokes: !v.showStrokes }));
         return;
@@ -2464,7 +2883,9 @@ export default function App() {
         l: 'line',
         u: 'rectangle',
         o: 'ellipse',
-        y: 'polyline',
+        '4': 'polyline',
+        '5': 'shapeStar',
+        y: 'pivot',
         k: 'paint',
         c: 'closeGap',
         x: 'cutter',
@@ -2680,13 +3101,6 @@ export default function App() {
         }),
       }));
     },
-    onUpdateLayerEffect: (effect: LayerEffectConfig) => {
-      if (!activeLayer || activeLayer.locked) return;
-      commitSceneChange((prev) => ({
-        ...prev,
-        layers: prev.layers.map((l) => (l.id === activeLayer.id && !l.locked ? { ...l, effect } : l)),
-      }));
-    },
     onDeleteBone: (boneId: string) => {
       if (!activeLayer || activeLayer.locked) return;
       commitSceneChange((prev) => ({
@@ -2777,6 +3191,52 @@ export default function App() {
     onAddSelectedTo3DSpace: handleAddSelectedTo3DSpace,
     onConvertLassoToSingleObject: handleConvertLassoToSingleObject,
     onInsertKeyframe: handleInsertKeyframe,
+    autoRecordMode,
+    onToggleAutoRecordMode: () => {
+      setAutoRecordMode((v) => {
+        showToast(!v ? 'Auto-Record Mode ON — every move records animated keyframes!' : 'Auto-Record Mode OFF');
+        return !v;
+      });
+    },
+    onRecordKeyframeAndStep: handleRecordKeyframeAndStep,
+    onOpenExportStudio: () => setExportModalOpen(true),
+    mwpPointCount: mwpState2D.transformPoints.length,
+    onClearMwpPoints: handleClearMwp2D,
+    onRegister360Angle: handleRegister360Angle,
+    onSet360Angle: handleSet360Angle,
+    onCenterPivot: handleCenterPivot,
+    onRunBooleanOp: (op: BooleanOpType) => {
+      if (!activeLayer || activeLayer.type !== 'drawing' || activeLayer.locked || activeLayer.in3DSpace) {
+        showToast('Select an unlocked 2D drawing layer for Vector Booleans');
+        return;
+      }
+      const cellId = getExposedDrawingId(activeLayer, currentFrame);
+      const cell = cellId ? activeLayer.drawings[cellId] : null;
+      const sub = toolConfig.activeSubLayer;
+      const strokes = cell ? cell.art[sub] : [];
+      const selected = strokes.filter((s) => selectedStrokeIds.includes(s.id));
+      const pair = selected.length >= 2 ? selected.slice(-2) : strokes.slice(-2);
+      if (pair.length < 2) {
+        showToast('Draw or select at least 2 strokes on this sub-layer first');
+        return;
+      }
+      const [strokeA, strokeB] = pair;
+      const res = computeVectorBoolean(strokeA, strokeB, op, scene.width, scene.height);
+      if (!res || res.strokes.length === 0) {
+        showToast(`Boolean ${op} produced an empty region — make sure the 2 shapes overlap`);
+        return;
+      }
+      const removeSet = new Set([strokeA.id, strokeB.id]);
+      handleCommitDrawingMutation(activeLayer.id, currentFrame, (c) => ({
+        ...c,
+        art: {
+          ...c.art,
+          [sub]: [...c.art[sub].filter((s) => !removeSet.has(s.id)), ...res.strokes],
+        },
+      }));
+      setSelectedStrokeIds(res.strokes.map((s) => s.id));
+      showToast(`Applied Vector Boolean ${op.toUpperCase()} (${res.strokes.length} contour${res.strokes.length > 1 ? 's' : ''})`);
+    },
   };
 
   const timelineProps = {
@@ -2788,6 +3248,12 @@ export default function App() {
     onionSkin,
     onSetFrame: (f: number) => setCurrentFrame(Math.max(1, Math.min(scene.totalFrames, f))),
     onSelectLayer: (id: string) => {
+      const target = scene.layers.find((l) => l.id === id);
+      if (target?.in3DSpace && (workspaceView === 'camera' || workspaceView === 'drawing')) {
+        setWorkspaceView('stage3d');
+      } else if (target && !target.in3DSpace && workspaceView === 'stage3d') {
+        setWorkspaceView('camera');
+      }
       setActiveLayerId(id);
       setSelectedStrokeIds([]);
     },
@@ -2848,6 +3314,14 @@ export default function App() {
       }));
     },
     onInsertKeyframe: handleInsertKeyframe,
+    autoRecordMode,
+    onToggleAutoRecordMode: () => {
+      setAutoRecordMode((v) => {
+        showToast(!v ? 'Auto-Record Mode ON — every move records animated keyframes!' : 'Auto-Record Mode OFF');
+        return !v;
+      });
+    },
+    onRecordKeyframeAndStep: handleRecordKeyframeAndStep,
     onToggleStopMotionKeyframe: handleToggleStopMotionKeyframe,
     onToggleShapeTween: handleToggleShapeTween,
     onCreateBlankDrawing: handleCreateBlankDrawing,
@@ -2874,7 +3348,7 @@ export default function App() {
         exportProgress={exportProgress}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        onChangeView={setWorkspaceView}
+        onChangeView={handleChangeWorkspaceView}
         onTogglePlay={() => setIsPlaying((p) => !p)}
         onUndo={handleUndo}
         onRedo={handleRedo}
@@ -2991,29 +3465,93 @@ export default function App() {
               onAddGradientFillStroke={handleAddGradientFillStroke}
               onAddSelectedTo3DSpace={handleAddSelectedTo3DSpace}
               onConvertLassoToSingleObject={handleConvertLassoToSingleObject}
+              mwpPoints={toolConfig.activeTool === 'mwpWarp' ? mwpState2D.transformPoints : []}
+              onAddMwpPoint={handleAddMwp2DPoint}
+              onDeleteMwpPointAt={handleDeleteMwp2DPointAt}
+              onSetLayerPivot={handleSetLayerPivot}
+              autoRecordMode={autoRecordMode}
             />
           )}
+
+          {(workspaceView === 'camera' || workspaceView === 'drawing') &&
+            toolConfig.activeTool === 'mwpWarp' &&
+            mwpState2D.transformPoints.length > 0 && (
+              <MWPTransformHud
+                property={mwpState2D.hudTransformProperty}
+                onPropertyChange={(p) => handlePatchMwp2D({ hudTransformProperty: p })}
+                incrementValue={mwpState2D.hudIncrementValue}
+                onIncrementChange={(v) => handlePatchMwp2D({ hudIncrementValue: v })}
+                decrementValue={mwpState2D.hudDecrementValue}
+                onDecrementChange={(v) => handlePatchMwp2D({ hudDecrementValue: v })}
+                axis={mwpState2D.hudAxis}
+                onAxisChange={(ax) => handlePatchMwp2D({ hudAxis: ax })}
+                pointCount={mwpState2D.transformPoints.length}
+                influenceRadius={mwpState2D.influenceRadius}
+                onInfluenceRadiusChange={(r) => handlePatchMwp2D({ influenceRadius: r })}
+                isDeleteMode={mwpState2D.isDeleteMode}
+                onToggleDeleteMode={() =>
+                  setMwpState2D((prev) => ({ ...prev, isDeleteMode: !prev.isDeleteMode }))
+                }
+                onApplyAndCommit={handleBakeMwp2D}
+                onClearAllPoints={handleClearMwp2D}
+                onReset={handleResetMwp2D}
+                onClose={() => setToolConfig((c) => ({ ...c, activeTool: 'select' }))}
+              />
+            )}
 
           {workspaceView === 'stage3d' && (
             <Stage3DView
               scene={scene}
               currentFrame={currentFrame}
               activeLayerId={activeLayerId}
+              activeColorId={toolConfig.activeColorId}
               theme={theme}
               activeColorHex={activeColorHex}
+              autoRecordMode={autoRecordMode}
+              onToggleAutoRecordMode={() => {
+                setAutoRecordMode((v) => {
+                  showToast(!v ? 'Auto-Record Mode ON' : 'Auto-Record Mode OFF');
+                  return !v;
+                });
+              }}
+              onRecordKeyframeAndStep={handleRecordKeyframeAndStep}
               onSelectLayer={setActiveLayerId}
               onUpdateLayer3DTransform={(layerId, patch) =>
                 handleUpdateLayerKeyframe(layerId, currentFrame, () => ({ transform: patch }))
               }
-              onUpdateLayer3DVfx={handleUpdateLayer3DVfx}
+              onUpdateLayer3DDirect={handleUpdateLayer3DDirect}
+              onUpdateLayerKeyframe3D={handleUpdateLayerKeyframe3D}
               onColorFill3DLayer={handleColorFill3DLayer}
-              onReturnToFlat2D={handleReturnToFlat2D}
+              onRunBooleanOp3D={handleRunBooleanOp3D}
+              onDelete3DLayer={(layerId) => {
+                commitSceneChange((prev) => ({
+                  ...prev,
+                  layers: prev.layers.filter((l) => l.id !== layerId),
+                  connections: prev.connections.filter(
+                    (c) => c.fromNodeId !== layerId && c.toNodeId !== layerId
+                  ),
+                }));
+                const next3D = scene.layers.find((l) => l.id !== layerId && l.in3DSpace);
+                if (next3D) setActiveLayerId(next3D.id);
+                showToast('Removed 3D object from 3D Space');
+              }}
               onRecord3DKeyframe={(layerId) => {
-                handleUpdateLayerKeyframe(layerId, currentFrame, () => ({ transform: {} }));
+                commitSceneChange((prev) => ({
+                  ...prev,
+                  layers: prev.layers.map((layer) =>
+                    layer.id === layerId && !layer.locked
+                      ? upsertLayerKeyframe(layer, currentFrame, {}, {
+                          anchorFrameOne: true,
+                          snapshotDeformers: true,
+                        })
+                      : layer
+                  ),
+                }));
                 showToast(`Recorded 3D keyframe at Frame ${currentFrame}`);
               }}
               onAddActiveTo3DSpace={handleAddSelectedTo3DSpace}
-              onBackToCamera={() => setWorkspaceView('camera')}
+              onBackToCamera={() => handleChangeWorkspaceView('camera')}
+              onStatusMessage={showToast}
             />
           )}
 
@@ -3105,35 +3643,6 @@ export default function App() {
               onToggleLayerVisible={timelineProps.onToggleLayerVisible}
               onAddDrawingLayer={handleAddDrawingLayer}
               onAddPegForLayer={handleAddPegForLayer}
-              onToggleEffectOnLayer={(layerId: string) => {
-                commitSceneChange((prev) => ({
-                  ...prev,
-                  layers: prev.layers.map((l) => {
-                    if (l.id !== layerId || l.type !== 'drawing') return l;
-                    const cur = l.effect;
-                    return {
-                      ...l,
-                      effect: cur
-                        ? { ...cur, enabled: !cur.enabled }
-                        : {
-                            type: 'glow',
-                            enabled: true,
-                            blurRadius: 6,
-                            shadowOffsetX: 5,
-                            shadowOffsetY: 6,
-                            shadowColor: '#000000',
-                            glowColor: '#F59E0B',
-                            glowStrength: 10,
-                            redScale: 1,
-                            greenScale: 1,
-                            blueScale: 1,
-                            alphaScale: 0.8,
-                          },
-                    };
-                  }),
-                }));
-                showToast('Toggled Layer FX node');
-              }}
             />
           )}
 

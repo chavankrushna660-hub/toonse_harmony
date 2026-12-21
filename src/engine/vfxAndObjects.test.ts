@@ -7,8 +7,6 @@ import { DEFAULT_EASING, DEFAULT_TRANSFORM, StudioLayer, VectorStroke } from './
 import { hexToHsv, hsvToHex, normalizeHex, shadeHexColor } from './colorUtils';
 import {
   buildClosedGapFillStrokes,
-  computeDeterministic3DParticles,
-  DEFAULT_3D_VFX,
   extractSelectedDrawingFor3DSpace,
   mergeLassoSelectedIntoSingleObject,
   returnLayerToFlat2D,
@@ -173,16 +171,28 @@ test('mergeLassoSelectedIntoSingleObject merges multiple drawings across layers 
   );
 });
 
-test('computeDeterministic3DParticles generates deterministic animated VFX particles', () => {
-  const vfx = { ...DEFAULT_3D_VFX, enabled: true, preset: 'sparks' as const, particleCount: 25 };
-  const bounds = { minX: 100, minY: 100, maxX: 400, maxY: 400 };
-  const f1a = computeDeterministic3DParticles(vfx, 1, bounds);
-  const f1b = computeDeterministic3DParticles(vfx, 1, bounds);
-  const f10 = computeDeterministic3DParticles(vfx, 10, bounds);
+test('extractSelectedDrawingFor3DSpace preserves exact stroke & fill colors flat without any VFX', () => {
+  const scene = createBlankScene();
+  const baseLayer = scene.layers.find((l) => l.type === 'drawing')!;
+  const coloredFill: VectorStroke = {
+    ...makeRectStroke('fill-1', 200, 200, 320, 320),
+    kind: 'fill',
+    customColor: '#22C55E',
+  };
+  const outline: VectorStroke = {
+    ...makeRectStroke('line-1', 200, 200, 320, 320),
+    customColor: '#1E293B',
+  };
+  baseLayer.drawings['1'].art.colour = [coloredFill];
+  baseLayer.drawings['1'].art.line = [outline];
 
-  assert.equal(f1a.length, 25);
-  assert.deepEqual(f1a, f1b, 'particles must be deterministic for identical frame');
-  assert.notDeepEqual(f1a, f10, 'particles must animate across frames');
+  const res = extractSelectedDrawingFor3DSpace(scene, baseLayer.id, 1, []);
+  assert.ok(res);
+  const layer3D = res.scene.layers.find((l) => l.id === res.targetLayerId)!;
+  assert.equal(layer3D.in3DSpace, true);
+  assert.equal(layer3D.drawings['1'].art.colour[0].customColor, '#22C55E');
+  assert.equal(layer3D.drawings['1'].art.line[0].customColor, '#1E293B');
+  assert.equal('vfx3D' in layer3D && (layer3D as Record<string, unknown>).vfx3D !== undefined, false);
 });
 
 test('colorUtils converts Hex <-> HSV accurately and shades colors cleanly', () => {
@@ -235,7 +245,6 @@ test('extractSelectedDrawingFor3DSpace refuses locked layers and returnLayerToFl
   const flatLayer = flatScene.layers.find((l) => l.id === l3d.id)!;
   assert.equal(flatLayer.in3DSpace, false);
   assert.equal(flatLayer.enable3D, false);
-  assert.equal(flatLayer.vfx3D?.enabled, false);
   assert.equal(flatLayer.keyframes[0].transform.rotateX, 0);
   assert.equal(flatLayer.keyframes[0].transform.rotateY, 0);
   assert.equal(flatLayer.keyframes[0].transform.z, 0);

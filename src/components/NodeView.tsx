@@ -8,7 +8,6 @@ import {
   Link2,
   Monitor,
   Plus,
-  SlidersHorizontal,
   Unlink2,
 } from 'lucide-react';
 import { AnimationScene, Point2D } from '../engine/types';
@@ -23,7 +22,6 @@ interface NodeViewProps {
   onToggleLayerVisible: (layerId: string) => void;
   onAddDrawingLayer: () => void;
   onAddPegForLayer: () => void;
-  onToggleEffectOnLayer: (layerId: string) => void;
 }
 
 const NODE_W = 152;
@@ -39,7 +37,6 @@ export const NodeView: React.FC<NodeViewProps> = ({
   onToggleLayerVisible,
   onAddDrawingLayer,
   onAddPegForLayer,
-  onToggleEffectOnLayer,
 }) => {
   const [pan, setPan] = useState<Point2D>({ x: 30, y: 20 });
   const [connectingFrom, setConnectingFrom] = useState<string | null>(null);
@@ -134,14 +131,6 @@ export const NodeView: React.FC<NodeViewProps> = ({
         >
           <GitBranch className="w-3.5 h-3.5 text-[#22C55E]" />
           <span>Peg</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onToggleEffectOnLayer(activeLayerId)}
-          className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-xs text-[var(--text-primary)] flex items-center gap-1"
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5 text-[#A855F7]" />
-          <span>Toggle FX</span>
         </button>
         {connectingFrom && (
           <span className="text-[11px] text-[#F59E0B] font-medium pl-1">
@@ -254,9 +243,7 @@ export const NodeView: React.FC<NodeViewProps> = ({
                   <div className="text-[9px] text-[var(--text-muted)] truncate">
                     {layer.bones.length > 0
                       ? `Rig (${layer.bones.length}b)`
-                      : layer.effect?.enabled
-                        ? `FX: ${layer.effect.type}`
-                        : layer.type}
+                      : layer.type}
                   </div>
                 </div>
               </div>

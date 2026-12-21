@@ -44,7 +44,23 @@ export type ToolId =
   | 'mixerBrush'
   | 'gradientTool'
   | 'cropTool'
-  | 'freezeMask';
+  | 'freezeMask'
+  // === AnimStudio Exact Tools (Knife Slice, Pivot, MWP Warp, 360 Studio, Shapes) ===
+  | 'knife'
+  | 'pivot'
+  | 'mwpWarp'
+  | 'studio360'
+  | 'shapeStar';
+
+export type KnifeKeepSide = 'both' | 'left' | 'right';
+export type BooleanOpType = 'union' | 'subtract' | 'intersect' | 'exclude';
+
+export interface View360Slot {
+  id: string;
+  angle: number;
+  label: string;
+  drawingId: string;
+}
 
 export type BrushTextureId =
   | 'solid'
@@ -198,22 +214,6 @@ export interface Transform2D {
   opacity: number;
 }
 
-export type Vfx3DPreset = 'none' | 'sparks' | 'snow' | 'embers' | 'rain' | 'dust' | 'aura';
-
-export interface Layer3DVfxConfig {
-  enabled: boolean;
-  preset: Vfx3DPreset;
-  glowIntensity: number; // 0..100
-  glowColor: string;
-  extrudeDepth: number; // 0..40 (3D thickness layers)
-  lightAngle: number; // -180..180 degrees
-  lightIntensity: number; // 0..100
-  fogDensity: number; // 0..100
-  particleCount: number; // 0..120
-  chromaticAberration: number; // 0..20
-  shadowDepth: number; // 0..60
-}
-
 export interface EasingCurve {
   type: 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'step' | 'custom';
   x1: number;
@@ -358,10 +358,11 @@ export interface StudioLayer {
   rigLocked?: boolean; // When true, child drawing cannot detach from its parent bone joint
   rigJointLocal?: Point2D; // Local joint anchor point pinned to parent bone
   deformerTargetStrokeIds?: string[] | null; // When set, Curve/Envelope/Mesh/Puppet deformers apply strictly to these selected strokes
-  // === 3D Space Scoping, 3D VFX, & Lasso-Merged Single Unified Object ===
-  in3DSpace?: boolean; // Strictly true only for drawings explicitly added to 3D Space
-  vfx3D?: Layer3DVfxConfig | null; // Real-time 3D effects & VFX (extrude, glow, lighting, particles, fog, shadow)
+  // === 3D Space Flat-2D Scoping, AnimStudio 360° Views, & Lasso-Merged Single Unified Object ===
+  in3DSpace?: boolean; // Strictly true only for flat 2D drawings explicitly added to 3D Space
   isUnifiedObject?: boolean; // True for Lasso-converted Single Unified Objects (always selects as 1 object with 1 bounding box)
+  views360?: View360Slot[]; // AnimStudio 360° Turnaround angle views
+  currentAngle360?: number; // Current 360° dial angle (0..359)
 }
 
 export interface NodeConnection {
@@ -459,6 +460,9 @@ export interface ToolConfig {
   freezeBrushSize?: number;
   freezeEraseMode?: boolean;
   autoSelectOnDraw?: boolean; // Automatically select drawn artwork & show 8-handle bounding box
+  knifeKeepSide?: KnifeKeepSide;
+  knifeSeparatePx?: number;
+  animShapeType?: 'rect' | 'circle' | 'triangle' | 'star' | 'polygon' | 'line';
 }
 
 export interface StageViewSettings {
@@ -479,7 +483,7 @@ export interface StageViewSettings {
 export interface LibraryTemplate {
   id: string;
   name: string;
-  category: 'Character' | 'Mouth' | 'Prop' | 'FX';
+  category: 'Character' | 'Mouth' | 'Prop';
   phoneme?: string;
   strokes: VectorStroke[];
 }

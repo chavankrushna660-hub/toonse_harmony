@@ -1,3 +1,5 @@
+import { sanitizeNumber } from './canvasBounds';
+import { findKeyframeSpan } from './perfEngine';
 import {
   BoneNode,
   DEFAULT_TRANSFORM,
@@ -60,17 +62,24 @@ export function invertMatrix(m: Matrix2D): Matrix2D {
  * Translate(x + pivotX, y + pivotY) * Rotate(rotation) * Skew(skewX, skewY) * Scale(scaleX, scaleY) * Translate(-pivotX, -pivotY)
  */
 export function transformToMatrix(t: Transform2D): Matrix2D {
-  const rad = (t.rotation * Math.PI) / 180;
+  const rotDeg = sanitizeNumber(t.rotation, 0);
+  const rad = (rotDeg * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
-  const skewXTan = Math.tan(((t.skewX || 0) * Math.PI) / 180);
-  const skewYTan = Math.tan(((t.skewY || 0) * Math.PI) / 180);
+  const skewXTan = Math.tan((sanitizeNumber(t.skewX, 0) * Math.PI) / 180);
+  const skewYTan = Math.tan((sanitizeNumber(t.skewY ?? 0, 0) * Math.PI) / 180);
+  const tx = sanitizeNumber(t.x, 0);
+  const ty = sanitizeNumber(t.y, 0);
+  const px = sanitizeNumber(t.pivotX, 0);
+  const py = sanitizeNumber(t.pivotY, 0);
+  const sx = sanitizeNumber(t.scaleX, 1);
+  const sy = sanitizeNumber(t.scaleY, 1);
 
-  const tToPivot: Matrix2D = { a: 1, b: 0, c: 0, d: 1, e: t.x + t.pivotX, f: t.y + t.pivotY };
+  const tToPivot: Matrix2D = { a: 1, b: 0, c: 0, d: 1, e: tx + px, f: ty + py };
   const rot: Matrix2D = { a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 };
   const skew: Matrix2D = { a: 1, b: skewYTan, c: skewXTan, d: 1, e: 0, f: 0 };
-  const scale: Matrix2D = { a: t.scaleX, b: 0, c: 0, d: t.scaleY, e: 0, f: 0 };
-  const tBack: Matrix2D = { a: 1, b: 0, c: 0, d: 1, e: -t.pivotX, f: -t.pivotY };
+  const scale: Matrix2D = { a: sx, b: 0, c: 0, d: sy, e: 0, f: 0 };
+  const tBack: Matrix2D = { a: 1, b: 0, c: 0, d: 1, e: -px, f: -py };
 
   return multiplyMatrix(
     multiplyMatrix(multiplyMatrix(multiplyMatrix(tToPivot, rot), skew), scale),
@@ -218,50 +227,48 @@ export function evaluateLayerStateAtFrame(
   if (!keyframes || keyframes.length === 0) {
     return { transform: { ...DEFAULT_TRANSFORM }, boneAngles: {} };
   }
-  const sorted = [...keyframes].sort((a, b) => a.frame - b.frame);
-  if (frame <= sorted[0].frame) {
+  const { prev: k1, next: k2 } = findKeyframeSpan(keyframes, frame);
+  if (!k1 && k2) {
     return {
-      transform: { ...sorted[0].transform },
-      boneAngles: { ...(sorted[0].boneAngles || {}) },
+      transform: { ...k2.transform },
+      boneAngles: { ...(k2.boneAngles || {}) },
     };
   }
-  const last = sorted[sorted.length - 1];
-  if (frame >= last.frame) {
+  if (k1 && !k2) {
     return {
-      transform: { ...last.transform },
-      boneAngles: { ...(last.boneAngles || {}) },
+      transform: { ...k1.transform },
+      boneAngles: { ...(k1.boneAngles || {}) },
+    };
+  }
+  if (!k1 || !k2) {
+    return { transform: { ...DEFAULT_TRANSFORM }, boneAngles: {} };
+  }
+  if (frame <= k1.frame || k1.frame === k2.frame) {
+    return {
+      transform: { ...k1.transform },
+      boneAngles: { ...(k1.boneAngles || {}) },
     };
   }
 
-  for (let i = 0; i < sorted.length - 1; i++) {
-    const k1 = sorted[i];
-    const k2 = sorted[i + 1];
-    if (frame >= k1.frame && frame <= k2.frame) {
-      if (k1.frame === k2.frame) {
-        return {
-          transform: { ...k1.transform },
-          boneAngles: { ...(k1.boneAngles || {}) },
-        };
-      }
-      const rawT = (frame - k1.frame) / (k2.frame - k1.frame);
-      const easedT = evaluateEasing(k1.easing, rawT);
-      const transform = interpolateTransform(k1.transform, k2.transform, easedT);
+  const rawT = (frame - k1.frame) / (k2.frame - k1.frame);
+  const easedT = evaluateEasing(k1.easing, rawT);
+  const transform = interpolateTransform(k1.transform, k2.transform, easedT);
 
-      const boneAngles: Record<string, number> = {};
-      const keys = new Set([
-        ...Object.keys(k1.boneAngles || {}),
-        ...Object.keys(k2.boneAngles || {}),
-      ]);
-      for (const boneId of keys) {
-        const a1 = k1.boneAngles?.[boneId] ?? 0;
-        const a2 = k2.boneAngles?.[boneId] ?? 0;
-        boneAngles[boneId] = lerp(a1, a2, easedT);
-      }
-      return { transform, boneAngles };
+  const boneAngles: Record<string, number> = {};
+  const b1 = k1.boneAngles;
+  const b2 = k2.boneAngles;
+  if (b1 || b2) {
+    const keys = new Set([
+      ...(b1 ? Object.keys(b1) : []),
+      ...(b2 ? Object.keys(b2) : []),
+    ]);
+    for (const boneId of keys) {
+      const a1 = b1?.[boneId] ?? 0;
+      const a2 = b2?.[boneId] ?? 0;
+      boneAngles[boneId] = lerp(a1, a2, easedT);
     }
   }
-
-  return { transform: { ...DEFAULT_TRANSFORM }, boneAngles: {} };
+  return { transform, boneAngles };
 }
 
 /**

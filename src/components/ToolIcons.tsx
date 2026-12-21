@@ -391,6 +391,50 @@ export const ToolSvgIcon: React.FC<{ toolId: ToolId; className?: string }> = ({
         </svg>
       );
 
+    // === ANIMSTUDIO TOOLS (Knife Slice, Pivot, MWP Warp, 360 Studio, Shapes) ===
+    case 'knife':
+      return (
+        <svg {...base}>
+          <path d="M15.5 3.2L17 4.7L8.2 13.5L5.2 14.8L6.5 11.8L15.5 3.2Z" />
+          <line x1="3" y1="16.8" x2="17" y2="16.8" strokeDasharray="2.2 2" strokeWidth={1.3} />
+          <line x1="11.2" y1="7.5" x2="12.7" y2="9" />
+        </svg>
+      );
+    case 'pivot':
+      return (
+        <svg {...base}>
+          <circle cx="10" cy="10" r="4.2" />
+          <line x1="10" y1="2.5" x2="10" y2="6.2" />
+          <line x1="10" y1="13.8" x2="10" y2="17.5" />
+          <line x1="2.5" y1="10" x2="6.2" y2="10" />
+          <line x1="13.8" y1="10" x2="17.5" y2="10" />
+          <circle cx="10" cy="10" r="1.1" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case 'mwpWarp':
+      return (
+        <svg {...base}>
+          <rect x="3.5" y="3.5" width="13" height="13" rx="1.2" strokeDasharray="2.5 2" />
+          <path d="M4 10Q10 5.5 16 10" />
+          <circle cx="6.2" cy="7.5" r="1.5" fill="currentColor" stroke="none" />
+          <circle cx="13.8" cy="12.5" r="1.5" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case 'studio360':
+      return (
+        <svg {...base}>
+          <ellipse cx="10" cy="10" rx="7" ry="3.8" />
+          <path d="M14.5 5.4A6.5 6.5 0 0 0 5.5 5.4" />
+          <polyline points="14.5,3.2 14.8,5.8 12.2,5.8" />
+        </svg>
+      );
+    case 'shapeStar':
+      return (
+        <svg {...base}>
+          <polygon points="10,2.8 12.2,7.3 17.2,8 13.6,11.5 14.5,16.5 10,14.1 5.5,16.5 6.4,11.5 2.8,8 7.8,7.3" />
+        </svg>
+      );
+
     default:
       return (
         <svg {...base}>

@@ -55,21 +55,26 @@ const TOOL_ITEMS: ToolItem[] = [
   { id: 'rectangle', label: 'Rectangle', hotkey: '2', group: 'shape' },
   { id: 'ellipse', label: 'Ellipse', hotkey: '3', group: 'shape' },
   { id: 'polyline', label: 'Polyline', hotkey: '4', group: 'shape' },
+  { id: 'shapeStar', label: 'Shapes (Star / Poly)', hotkey: '5', group: 'shape' },
 
   // Rig & Deformers
+  { id: 'pivot', label: 'Pivot Point', hotkey: 'Y', group: 'deform' },
   { id: 'bone', label: 'Bone Rig Tool', hotkey: 'X', group: 'deform' },
   { id: 'ikBone', label: 'IK Joint Pose', hotkey: 'Shift+X', group: 'deform' },
   { id: 'curveDeform', label: 'Curve Deformer', hotkey: 'D', group: 'deform' },
   { id: 'envelopeDeform', label: 'Envelope Deformer', hotkey: 'Shift+D', group: 'deform' },
   { id: 'meshWarp', label: 'Mesh Warp Grid', hotkey: 'M', group: 'deform' },
+  { id: 'mwpWarp', label: 'Mesh Warp (MWP)', hotkey: 'Shift+M', group: 'deform' },
   { id: 'puppetWarp', label: 'Puppet Pin Warp', hotkey: 'U', group: 'deform' },
   { id: 'liquify', label: 'Liquify Sculpt', hotkey: 'Q', group: 'deform' },
   { id: 'freezeMask', label: 'Liquify Freeze Mask', hotkey: 'Shift+F', group: 'deform' },
+  { id: 'studio360', label: '360° Studio', hotkey: 'Shift+3', group: 'deform' },
 
   // Transform & Retouch
   { id: 'transform', label: 'Stage Transform', hotkey: 'Shift+T', group: 'warp' },
   { id: 'freeTransform', label: 'Free Transform', hotkey: 'Ctrl+T', group: 'warp' },
   { id: 'perspectiveWarp', label: 'Perspective Warp', hotkey: 'Shift+V', group: 'warp' },
+  { id: 'knife', label: 'Vector Knife Slice', hotkey: 'K', group: 'warp' },
   { id: 'smudge', label: 'Smudge Blend', hotkey: 'Shift+S', group: 'warp' },
   { id: 'cloneStamp', label: 'Clone Stamp', hotkey: 'S', group: 'warp' },
   { id: 'spotHeal', label: 'Spot Heal / Remove', hotkey: 'J', group: 'warp' },

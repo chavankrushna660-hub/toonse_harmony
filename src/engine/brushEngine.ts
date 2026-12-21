@@ -1,4 +1,5 @@
 import { buildVariableWidthOutline, sampleCubicBezier } from './math';
+import { getOrBuildStrokePath2D, getStrokeBoundsFast } from './perfEngine';
 import { BrushTextureId, ColourPot, Point2D, StrokePoint, VectorStroke } from './types';
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
@@ -280,32 +281,54 @@ export function renderVectorStroke(
   ctx.save();
   ctx.globalAlpha *= alphaMult;
 
-  const pts = expandStrokePoints(rawPoints);
-
-  // Compute quick bounds for gradients
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const p of pts) {
-    if (p.x < minX) minX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y > maxY) maxY = p.y;
-  }
-  const bounds = Number.isFinite(minX) ? { minX, minY, maxX, maxY } : undefined;
+  const isOverridden = Boolean(options?.overridePoints);
+  const bounds = isOverridden
+    ? (() => {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const p of rawPoints) {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        }
+        return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : undefined;
+      })()
+    : getStrokeBoundsFast(stroke);
 
   if (stroke.kind === 'text') {
-    const anchor = pts[0];
-    ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
-    ctx.font = `${stroke.fontWeight ?? 600} ${stroke.size}px "${stroke.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
-    ctx.textBaseline = 'middle';
-    ctx.fillText(stroke.text || 'ToonSe', anchor.x, anchor.y);
+    const anchor = rawPoints[0];
+    if (Number.isFinite(anchor.x) && Number.isFinite(anchor.y)) {
+      ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
+      ctx.font = `${stroke.fontWeight ?? 600} ${stroke.size}px "${stroke.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(stroke.text || 'ToonSe', anchor.x, anchor.y);
+    }
     ctx.restore();
     return;
   }
 
   if (stroke.kind === 'fill') {
+    if (!isOverridden && rawPoints.length >= 3) {
+      const cached = getOrBuildStrokePath2D(stroke, (st) => {
+        const exp = expandStrokePoints(st.points);
+        if (exp.length < 3) return { path: null, mode: 'none' };
+        const p2d = new Path2D();
+        p2d.moveTo(exp[0].x, exp[0].y);
+        for (let i = 1; i < exp.length; i++) p2d.lineTo(exp[i].x, exp[i].y);
+        p2d.closePath();
+        return { path: p2d, mode: 'fill' };
+      });
+      if (cached.path) {
+        ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
+        ctx.fill(cached.path);
+        ctx.restore();
+        return;
+      }
+    }
+    const pts = expandStrokePoints(rawPoints);
     if (pts.length >= 3) {
       ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
       ctx.beginPath();
@@ -319,6 +342,32 @@ export function renderVectorStroke(
   }
 
   if (stroke.kind === 'shape') {
+    if (!isOverridden && rawPoints.length >= 2) {
+      const cached = getOrBuildStrokePath2D(stroke, (st) => {
+        const exp = expandStrokePoints(st.points);
+        if (exp.length < 2) return { path: null, mode: 'none' };
+        const p2d = new Path2D();
+        p2d.moveTo(exp[0].x, exp[0].y);
+        for (let i = 1; i < exp.length; i++) p2d.lineTo(exp[i].x, exp[i].y);
+        if (st.closed) p2d.closePath();
+        return { path: p2d, mode: 'stroke' };
+      });
+      if (cached.path) {
+        if (stroke.fillColorId && stroke.closed && rawPoints.length >= 3) {
+          const fillPot = paletteMap.get(stroke.fillColorId);
+          ctx.fillStyle = resolvePotStyle(ctx, fillPot, bounds, options?.tintOverride);
+          ctx.fill(cached.path);
+        }
+        ctx.strokeStyle = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
+        ctx.lineWidth = stroke.size;
+        ctx.lineCap = stroke.lineCap ?? 'round';
+        ctx.lineJoin = stroke.lineJoin ?? 'round';
+        ctx.stroke(cached.path);
+        ctx.restore();
+        return;
+      }
+    }
+    const pts = expandStrokePoints(rawPoints);
     if (stroke.fillColorId && stroke.closed && pts.length >= 3) {
       const fillPot = paletteMap.get(stroke.fillColorId);
       ctx.fillStyle = resolvePotStyle(ctx, fillPot, bounds, options?.tintOverride);
@@ -340,6 +389,8 @@ export function renderVectorStroke(
     ctx.restore();
     return;
   }
+
+  const pts = expandStrokePoints(rawPoints);
 
   if (stroke.kind === 'pencil') {
     // Authentic Harmony Centerline Pencil: variable thickness segments along the editable spine
@@ -387,6 +438,26 @@ export function renderVectorStroke(
     const baseHex = options?.tintOverride ?? pot?.color ?? '#18181B';
     const baseAlpha = pot?.alpha ?? 1;
     renderTexturedBrushDabs(ctx, pts, stroke, baseHex, baseAlpha);
+  } else if (!isOverridden) {
+    const cached = getOrBuildStrokePath2D(stroke, (st) => {
+      const exp = expandStrokePoints(st.points);
+      const outline: Point2D[] = buildVariableWidthOutline(
+        exp,
+        st.size,
+        st.minSizeRatio,
+        st.texture === 'calligraphy' ? (st.calligraphyAngle ?? 35) : undefined
+      );
+      if (outline.length < 3) return { path: null, mode: 'none' };
+      const p2d = new Path2D();
+      p2d.moveTo(outline[0].x, outline[0].y);
+      for (let i = 1; i < outline.length; i++) p2d.lineTo(outline[i].x, outline[i].y);
+      p2d.closePath();
+      return { path: p2d, mode: 'fill' };
+    });
+    if (cached.path) {
+      ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
+      ctx.fill(cached.path);
+    }
   } else {
     const outline: Point2D[] = buildVariableWidthOutline(
       pts,
