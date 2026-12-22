@@ -73,7 +73,7 @@ export const RebuiltToolProperties: React.FC<RebuiltToolPropertiesProps> = ({
         className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2.5"
       >
         <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-primary)]">
-          <Scissors className="w-3.5 h-3.5 text-[#EF4444]" />
+          <Scissors className="w-3.5 h-3.5 text-[var(--text-primary)]" />
           <span>Vector Knife Slice</span>
         </div>
         <p className="text-[10px] text-[var(--text-muted)] leading-snug">
@@ -97,7 +97,7 @@ export const RebuiltToolProperties: React.FC<RebuiltToolPropertiesProps> = ({
                 onClick={() => onChangeToolConfig({ knifeKeepSide: opt.id })}
                 className={`h-7 rounded text-[11px] font-medium border transition-colors ${
                   keepSide === opt.id
-                    ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                    ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                     : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -128,7 +128,7 @@ export const RebuiltToolProperties: React.FC<RebuiltToolPropertiesProps> = ({
         className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2.5"
       >
         <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-primary)]">
-          <Crosshair className="w-3.5 h-3.5 text-[#F59E0B]" />
+          <Crosshair className="w-3.5 h-3.5 text-[var(--text-primary)]" />
           <span>Pivot Point Tool</span>
         </div>
         <p className="text-[10px] text-[var(--text-muted)] leading-snug">
@@ -157,10 +157,10 @@ export const RebuiltToolProperties: React.FC<RebuiltToolPropertiesProps> = ({
       >
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-primary)]">
-            <GitBranch className="w-3.5 h-3.5 text-[#F59E0B]" />
+            <GitBranch className="w-3.5 h-3.5 text-[var(--text-primary)]" />
             <span>Mesh Warp (MWP)</span>
           </span>
-          <span className="text-[10px] font-mono text-[#F59E0B]">{mwpPointCount} pts</span>
+          <span className="text-[10px] font-mono text-[var(--text-secondary)]">{mwpPointCount} pts</span>
         </div>
         <p className="text-[10px] text-[var(--text-muted)] leading-snug">
           Click on your drawing to place radial MWP control points, then use the floating Mesh Warp HUD to scale, rotate, move, stretch, or skew localized regions cleanly.
@@ -169,7 +169,7 @@ export const RebuiltToolProperties: React.FC<RebuiltToolPropertiesProps> = ({
           <button
             type="button"
             onClick={onClearMwpPoints}
-            className="w-full h-7 rounded bg-[var(--bg-input)] hover:bg-[#DC2626]/20 border border-[var(--border-subtle)] text-[11px] font-medium text-[#F87171]"
+            className="w-full h-7 rounded bg-[var(--bg-input)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)]"
           >
             Clear All MWP Points
           </button>
@@ -191,10 +191,10 @@ export const RebuiltToolProperties: React.FC<RebuiltToolPropertiesProps> = ({
       >
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-primary)]">
-            <RotateCw className="w-3.5 h-3.5 text-[#0EA5E9]" />
+            <RotateCw className="w-3.5 h-3.5 text-[var(--text-primary)]" />
             <span>360° Turnaround Studio</span>
           </span>
-          <span className="text-[10px] font-mono text-[#0EA5E9]">{Math.round(curAngle)}°</span>
+          <span className="text-[10px] font-mono text-[var(--text-secondary)]">{Math.round(curAngle)}°</span>
         </div>
         <p className="text-[10px] text-[var(--text-muted)] leading-snug">
           Bind your current drawing cell to any turnaround angle slot, then scrub the 360° dial to switch views automatically.
@@ -208,7 +208,6 @@ export const RebuiltToolProperties: React.FC<RebuiltToolPropertiesProps> = ({
           min={0}
           max={359}
           step={1}
-          accentColor="#0EA5E9"
           formatValue={(v) => `${Math.round(v)}°`}
           onChange={(v) => onSet360Angle?.(v)}
         />
@@ -230,7 +229,7 @@ export const RebuiltToolProperties: React.FC<RebuiltToolPropertiesProps> = ({
                 onClick={() => onRegister360Angle?.(slot.angle, slot.label)}
                 className={`h-7 px-2 rounded text-[10px] font-medium border text-left truncate transition-colors ${
                   bound
-                    ? 'bg-[#0EA5E9]/20 border-[#0EA5E9] text-[var(--text-primary)]'
+                    ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                     : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -252,7 +251,7 @@ export const RebuiltToolProperties: React.FC<RebuiltToolPropertiesProps> = ({
         className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2.5"
       >
         <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-primary)]">
-          <Shapes className="w-3.5 h-3.5 text-[#F59E0B]" />
+          <Shapes className="w-3.5 h-3.5 text-[var(--text-primary)]" />
           <span>Vector Shape Builder</span>
         </div>
         <div className="grid grid-cols-3 gap-1">
@@ -264,7 +263,7 @@ export const RebuiltToolProperties: React.FC<RebuiltToolPropertiesProps> = ({
               onClick={() => onChangeToolConfig({ animShapeType: s.id })}
               className={`h-7 rounded text-[11px] font-medium border transition-colors ${
                 activeShape === s.id
-                  ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                  ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                   : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -301,7 +300,7 @@ export const BooleanAndUtilitiesBar: React.FC<BooleanAndUtilitiesBarProps> = ({
     <div className="space-y-1.5 pt-1 border-t border-[var(--border-subtle)]">
       <div className="space-y-1">
         <div className="flex items-center gap-1 text-[10px] font-medium text-[var(--text-muted)]">
-          <Combine className="w-3 h-3 text-[#10B981]" />
+          <Combine className="w-3 h-3 text-[var(--text-secondary)]" />
           <span>Vector Booleans (2+ Strokes)</span>
         </div>
         <div className="grid grid-cols-4 gap-1">
@@ -318,7 +317,7 @@ export const BooleanAndUtilitiesBar: React.FC<BooleanAndUtilitiesBarProps> = ({
               type="button"
               data-testid={`boolean-op-${b.id}`}
               onClick={() => onRunBooleanOp(b.id)}
-              className="h-6 rounded bg-[var(--bg-input)] hover:bg-[#10B981]/20 border border-[var(--border-subtle)] hover:border-[#10B981] text-[10px] font-medium text-[var(--text-primary)] transition-colors"
+              className="h-6 rounded bg-[var(--bg-input)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[10px] font-medium text-[var(--text-primary)] transition-colors"
             >
               {b.label}
             </button>

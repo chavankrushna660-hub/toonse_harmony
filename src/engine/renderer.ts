@@ -1,3 +1,4 @@
+import { hasActiveArcDeform } from './arcDeform';
 import { renderVectorStroke } from './brushEngine';
 import {
   applyAllDeformersToStrokePoints,
@@ -251,7 +252,8 @@ function drawDrawingCell(
     Boolean(deformState.curvePosedTable) ||
     Boolean(deformState.envelopePosed) ||
     Boolean(deformState.meshGrid && deformState.meshPosed) ||
-    deformState.puppetPins.length > 0;
+    deformState.puppetPins.length > 0 ||
+    hasActiveArcDeform(deformState.arcDeform);
 
   const subLayers = options?.onlySubLayer ? [options.onlySubLayer] : SUBLAYER_ORDER;
   for (const sub of subLayers) {
@@ -1024,8 +1026,8 @@ export function renderInteractiveStage(
         const cy = (y0 + y1) * 0.5;
 
         ctx.save();
-        ctx.strokeStyle = activeLayer.isUnifiedObject ? '#22C55E' : '#38BDF8';
-        ctx.lineWidth = 1.6 / view.zoom;
+        ctx.strokeStyle = activeLayer.isUnifiedObject ? '#18181B' : '#3F3F46';
+        ctx.lineWidth = (activeLayer.isUnifiedObject ? 2 : 1.6) / view.zoom;
         ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
 
         // 8 Resize Handles (NW, N, NE, E, SE, S, SW, W)
@@ -1041,7 +1043,7 @@ export function renderInteractiveStage(
         ];
         const hs = 8 / view.zoom;
         ctx.fillStyle = '#FFFFFF';
-        ctx.strokeStyle = activeLayer.isUnifiedObject ? '#16A34A' : '#0284C7';
+        ctx.strokeStyle = '#18181B';
         ctx.lineWidth = 1.5 / view.zoom;
         for (const h of handles8) {
           ctx.fillRect(h.x - hs * 0.5, h.y - hs * 0.5, hs, hs);
@@ -1050,13 +1052,13 @@ export function renderInteractiveStage(
 
         // Top Rotation Stalk + Circular Rotation Handle
         const rotY = y0 - 28 / view.zoom;
-        ctx.strokeStyle = activeLayer.isUnifiedObject ? '#22C55E' : '#38BDF8';
+        ctx.strokeStyle = '#18181B';
         ctx.beginPath();
         ctx.moveTo(cx, y0);
         ctx.lineTo(cx, rotY);
         ctx.stroke();
 
-        ctx.fillStyle = activeLayer.isUnifiedObject ? '#22C55E' : '#38BDF8';
+        ctx.fillStyle = '#18181B';
         ctx.strokeStyle = '#FFFFFF';
         ctx.lineWidth = 1.5 / view.zoom;
         ctx.beginPath();
@@ -1064,7 +1066,7 @@ export function renderInteractiveStage(
         ctx.fill();
         ctx.stroke();
 
-        // Drawing Name Tag at bottom-left of bounding box (pure clean studio text, zero emoji)
+        // Drawing Name Tag at bottom-left of bounding box (pure monochrome studio text)
         ctx.font = `600 ${Math.max(10, 11 / view.zoom)}px Inter, sans-serif`;
         const badges = [
           activeLayer.isUnifiedObject ? '[1 Object]' : '',
@@ -1076,9 +1078,9 @@ export function renderInteractiveStage(
         const tagText = badges ? `${activeLayer.name} ${badges}` : activeLayer.name;
         const tw = ctx.measureText(tagText).width + 10 / view.zoom;
         const th = 16 / view.zoom;
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.fillStyle = 'rgba(24, 24, 27, 0.92)';
         ctx.fillRect(x0, y1 + 4 / view.zoom, tw, th);
-        ctx.fillStyle = activeLayer.isUnifiedObject ? '#86EFAC' : '#7DD3FC';
+        ctx.fillStyle = '#F4F4F5';
         ctx.fillText(tagText, x0 + 5 / view.zoom, y1 + 15.5 / view.zoom);
         ctx.restore();
       }

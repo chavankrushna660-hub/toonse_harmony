@@ -1,6 +1,7 @@
 import { interpolateDeformerKeyframes } from './deformers';
 import { evaluateLayerStateAtFrame, getExposedDrawingId } from './math';
 import {
+  ArcDeformConfig,
   CurveDeformerPose,
   DEFAULT_EASING,
   EasingCurve,
@@ -17,6 +18,7 @@ export interface KeyframePatchInput {
   envelopePoints?: Point2D[];
   meshVertices?: Point2D[];
   puppetPinOffsets?: Record<string, { dx: number; dy: number; rot?: number }>;
+  arcDeformPose?: ArcDeformConfig;
   easing?: EasingCurve;
   shapeTween?: boolean;
 }
@@ -44,6 +46,12 @@ function cloneDeformerSnapshot(layer: StudioLayer, frame: number, boneAngles: Re
       offsets[k] = { ...v };
     }
     snap.puppetPinOffsets = offsets;
+  }
+  if (deform.arcDeform) {
+    snap.arcDeformPose = {
+      ...deform.arcDeform,
+      bounds: { ...deform.arcDeform.bounds },
+    };
   }
   return snap;
 }
@@ -129,6 +137,7 @@ export function upsertLayerKeyframe(
   if (patch.envelopePoints !== undefined) deformOverrides.envelopePoints = patch.envelopePoints;
   if (patch.meshVertices !== undefined) deformOverrides.meshVertices = patch.meshVertices;
   if (patch.puppetPinOffsets !== undefined) deformOverrides.puppetPinOffsets = patch.puppetPinOffsets;
+  if (patch.arcDeformPose !== undefined) deformOverrides.arcDeformPose = patch.arcDeformPose;
 
   if (existingIdx >= 0) {
     const cur = nextKfs[existingIdx];

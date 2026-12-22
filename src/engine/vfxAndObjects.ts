@@ -77,6 +77,16 @@ export function extractSelectedDrawingFor3DSpace(
   if (allStrokes.length === 0) return null;
 
   const selSet = new Set(selectedStrokeIds);
+  // Expand selection by groupId so an outline and its linked fill ALWAYS travel together into 3D Space
+  const selectedGroupIds = new Set<string>();
+  for (const s of allStrokes) {
+    if (selSet.has(s.id) && s.groupId) selectedGroupIds.add(s.groupId);
+  }
+  if (selectedGroupIds.size > 0) {
+    for (const s of allStrokes) {
+      if (s.groupId && selectedGroupIds.has(s.groupId)) selSet.add(s.id);
+    }
+  }
   const hasPartialSelection =
     !activeLayer.isUnifiedObject &&
     selSet.size > 0 &&

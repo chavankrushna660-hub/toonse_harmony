@@ -42,6 +42,11 @@ import {
   getStrokesBounds,
 } from './engine/math';
 import { computeVectorPaintFill } from './engine/paintBucket';
+import {
+  applyGroupToDrawingStrokes,
+  linkFillWithNearbyOutlines,
+} from './engine/selectionCohesion';
+import { ArcDeformConfig } from './engine/types';
 import { separateRasterLayerByMask } from './engine/proCanvasActions';
 import {
   applyLayerCompToScene,
@@ -2125,6 +2130,7 @@ export default function App() {
         envelopePoints?: Point2D[];
         meshVertices?: Point2D[];
         puppetPinOffsets?: Record<string, { dx: number; dy: number; rot?: number }>;
+        arcDeformPose?: ArcDeformConfig;
       }
     ) => {
       commitSceneChange(
@@ -2248,19 +2254,29 @@ export default function App() {
           const baseColour = recolor(
             prevCell.art.colour.filter((s) => !s.id.startsWith('fill3d_'))
           );
+          let nextCell = {
+            ...prevCell,
+            art: {
+              overlay: recolor(prevCell.art.overlay),
+              line: recolor(prevCell.art.line),
+              underlay: recolor(prevCell.art.underlay),
+              colour: baseColour,
+            },
+          };
+          // Strictly link generated fills to their enclosing outlines with a shared groupId and locked exact color
+          for (const gf of generatedFills) {
+            const lockedFill: VectorStroke = { ...gf, customColor: hexColor };
+            const { groupId, linkedStrokeIds } = linkFillWithNearbyOutlines(nextCell, lockedFill);
+            nextCell = applyGroupToDrawingStrokes(nextCell, linkedStrokeIds, groupId, {
+              sub: 'colour',
+              fill: lockedFill,
+            });
+          }
           return {
             ...l,
             drawings: {
               ...l.drawings,
-              [cellId]: {
-                ...prevCell,
-                art: {
-                  overlay: recolor(prevCell.art.overlay),
-                  line: recolor(prevCell.art.line),
-                  underlay: recolor(prevCell.art.underlay),
-                  colour: [...baseColour, ...generatedFills],
-                },
-              },
+              [cellId]: nextCell,
             },
           };
         }),
@@ -3129,6 +3145,35 @@ export default function App() {
     onInitLayerDeformer: handleInitLayerDeformer,
     onResetLayerDeformerPose: handleResetLayerDeformerPose,
     onRemoveLayerDeformer: handleRemoveLayerDeformer,
+    onUpdateArcDeform: (layerId: string, config: ArcDeformConfig | null) => {
+      commitSceneChange(
+        (prev) => ({
+          ...prev,
+          layers: prev.layers.map((l) => {
+            if (l.id !== layerId || l.locked) return l;
+            if (!config) {
+              return {
+                ...l,
+                arcDeform: null,
+                keyframes: l.keyframes.map((k) => ({ ...k, arcDeformPose: undefined })),
+              };
+            }
+            const withBase: StudioLayer = {
+              ...l,
+              arcDeform: l.arcDeform ?? config,
+              deformerMode: 'arcDeform',
+            };
+            return upsertLayerKeyframe(
+              withBase,
+              currentFrame,
+              { arcDeformPose: config },
+              { anchorFrameOne: true }
+            );
+          }),
+        }),
+        false
+      );
+    },
     onApplyBreakdownPose: handleApplyBreakdownPose,
     onToggleShapeTween: handleToggleShapeTween,
     onUpdateMasterController: handleUpdateMasterController,

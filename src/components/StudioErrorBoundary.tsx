@@ -59,7 +59,7 @@ export class StudioErrorBoundary extends React.Component<
         <div className="h-[100dvh] w-screen bg-[#18191e] text-[#eef0f5] flex items-center justify-center p-6">
           <div className="max-w-md w-full rounded-xl bg-[#22242c] border border-white/10 p-6 shadow-2xl space-y-4">
             <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-lg bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-amber-400 font-bold text-sm">
+              <div className="w-9 h-9 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center text-white font-bold text-sm">
                 !
               </div>
               <div>
@@ -80,7 +80,7 @@ export class StudioErrorBoundary extends React.Component<
               <button
                 type="button"
                 onClick={this.handleRetry}
-                className="flex-1 h-9 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-medium transition-colors"
+                className="flex-1 h-9 rounded-lg bg-[#E4E4E7] hover:bg-white text-[#18181B] text-xs font-semibold transition-colors"
               >
                 Resume Studio
               </button>

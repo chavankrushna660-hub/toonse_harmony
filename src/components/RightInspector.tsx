@@ -15,8 +15,10 @@ import {
 } from 'lucide-react';
 import { renderBrushPreviewCanvas } from '../engine/brushEngine';
 import { evaluateEasing, evaluateWorldTransform, getExposedDrawingId } from '../engine/math';
+import { createArcDeformFromBounds, DEFAULT_ARC_DEFORM } from '../engine/arcDeform';
 import {
   AnimationScene,
+  ArcDeformConfig,
   BlendMode,
   BooleanOpType,
   BrushPreset,
@@ -104,6 +106,7 @@ interface RightInspectorProps {
   onSet360Angle?: (angle: number) => void;
   onCenterPivot?: () => void;
   onRunBooleanOp?: (op: BooleanOpType) => void;
+  onUpdateArcDeform?: (layerId: string, config: ArcDeformConfig | null) => void;
 }
 
 const BrushPresetItem: React.FC<{
@@ -156,7 +159,7 @@ const EasingPreviewSvg: React.FC<{ easing: EasingCurve }> = ({ easing }) => {
   }
   return (
     <svg width="60" height="36" className="bg-[var(--bg-input)] rounded border border-[var(--border-subtle)] shrink-0">
-      <polyline fill="none" stroke="#F59E0B" strokeWidth="2" points={pts.join(' ')} />
+      <polyline fill="none" stroke="currentColor" strokeWidth="2" points={pts.join(' ')} />
     </svg>
   );
 };
@@ -185,6 +188,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onInitLayerDeformer,
   onResetLayerDeformerPose,
   onRemoveLayerDeformer,
+  onUpdateArcDeform,
   onApplyBreakdownPose,
   onToggleShapeTween,
   onUpdateMasterController,
@@ -320,7 +324,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 Selected Layer &amp; Drawing
               </span>
               {isLocked ? (
-                <span className="text-[10px] font-semibold text-[#F59E0B] flex items-center gap-1">
+                <span className="text-[10px] font-semibold text-[var(--text-primary)] flex items-center gap-1">
                   <Lock className="w-3 h-3" />
                   <span>Locked</span>
                 </span>
@@ -360,7 +364,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         commitLayerRename();
                       }}
                       aria-label="Save Layer Name"
-                      className="w-7 h-7 rounded bg-[var(--accent)] text-white flex items-center justify-center shrink-0"
+                      className="w-7 h-7 rounded bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center shrink-0"
                     >
                       <Check className="w-3.5 h-3.5" />
                     </button>
@@ -394,7 +398,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         onClick={onAddDrawingLayer}
                         title="Add New Drawing Part"
                         aria-label="Add New Drawing Part"
-                        className="h-7 px-2 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[10px] font-semibold flex items-center gap-0.5 shrink-0"
+                        className="h-7 px-2 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[10px] font-semibold flex items-center gap-0.5 shrink-0"
                       >
                         <Plus className="w-3 h-3" />
                         <span>Part</span>
@@ -431,7 +435,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                           commitDrawingRename();
                         }}
                         aria-label="Save Drawing Name"
-                        className="w-7 h-7 rounded bg-[var(--accent)] text-white flex items-center justify-center shrink-0"
+                        className="w-7 h-7 rounded bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center shrink-0"
                       >
                         <Check className="w-3.5 h-3.5" />
                       </button>
@@ -469,7 +473,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </div>
 
             {isLocked && (
-              <div className="px-2 py-1.5 rounded bg-[#F59E0B]/15 border border-[#F59E0B]/40 text-[10px] text-[#F59E0B]">
+              <div className="px-2 py-1.5 rounded bg-[var(--bg-input)] border border-[var(--border-strong)] text-[10px] text-[var(--text-primary)]">
                 This layer is locked. Unlock it in the Timeline to select or modify its drawings.
               </div>
             )}
@@ -499,7 +503,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     ? onDeleteSelectedStrokes()
                     : onDeleteLayer?.(activeLayer.id)
                 }
-                className="h-7 rounded bg-[#DC2626]/18 hover:bg-[#DC2626]/30 text-[#EF4444] text-[10px] font-medium flex items-center justify-center gap-1 disabled:opacity-40"
+                className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[10px] font-medium flex items-center justify-center gap-1 disabled:opacity-40"
               >
                 <Trash2 className="w-3 h-3" />
                 <span>Delete</span>
@@ -510,7 +514,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   disabled={isLocked}
                   data-testid="one-tap-fill-btn"
                   onClick={onOneTapFillSelected}
-                  className="h-7 rounded bg-[#0284C7]/20 hover:bg-[#0284C7]/35 border border-[#38BDF8]/40 text-[#0284C7] dark:text-[#7DD3FC] text-[10px] font-medium flex items-center justify-center gap-1 disabled:opacity-40"
+                  className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[10px] font-medium flex items-center justify-center gap-1 disabled:opacity-40"
                 >
                   <PaintBucket className="w-3 h-3" />
                   <span>1-Tap Fill</span>
@@ -526,7 +530,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   disabled={isLocked || Boolean(activeLayer.in3DSpace)}
                   data-testid="add-to-3d-space-btn"
                   onClick={onAddSelectedTo3DSpace}
-                  className="h-7 px-2 rounded bg-[#0E7490] hover:bg-[#0891B2] text-white text-[10px] font-semibold truncate disabled:opacity-40"
+                  className="h-7 px-2 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[10px] font-semibold truncate disabled:opacity-40"
                 >
                   {activeLayer.in3DSpace ? 'In 3D Space' : 'Add to 3D Space'}
                 </button>
@@ -539,7 +543,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   onClick={onConvertLassoToSingleObject}
                   className={`h-7 px-2 rounded text-[10px] font-semibold truncate transition-colors disabled:opacity-40 ${
                     hasLassoSelection || selectedStrokeCount >= 2
-                      ? 'bg-[#16A34A] hover:bg-[#22C55E] text-white'
+                      ? 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)]'
                       : 'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)]'
                   }`}
                 >
@@ -549,7 +553,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
             </div>
 
             {onInsertKeyframe && (
-              <div className="p-2 rounded-lg bg-[var(--bg-input)] border border-[#F59E0B]/35 space-y-1.5">
+              <div className="p-2 rounded-lg bg-[var(--bg-input)] border border-[var(--border-strong)] space-y-1.5">
                 <div className="flex items-center justify-between gap-1.5">
                   {onToggleAutoRecordMode ? (
                     <button
@@ -558,25 +562,27 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       onClick={onToggleAutoRecordMode}
                       className={`h-6 px-2 rounded text-[10px] font-semibold flex items-center gap-1.5 border transition-colors ${
                         autoRecordMode
-                          ? 'bg-[#DC2626] border-[#EF4444] text-white'
+                          ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                           : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                       }`}
                     >
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
-                          autoRecordMode ? 'bg-white animate-pulse' : 'bg-[#EF4444]/60'
+                          autoRecordMode
+                            ? 'bg-[var(--accent-fg)] animate-pulse'
+                            : 'border border-[var(--text-muted)]'
                         }`}
                       />
                       <span>{autoRecordMode ? 'Auto-Rec ON' : 'Auto-Rec OFF'}</span>
                     </button>
                   ) : (
-                    <span className="text-[10px] font-semibold text-[#F59E0B]">Animation Keyframes</span>
+                    <span className="text-[10px] font-semibold text-[var(--text-primary)]">Animation Keyframes</span>
                   )}
                   <span
                     data-testid="active-layer-kf-count"
                     className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
                       activeLayer.keyframes.length >= 2
-                        ? 'bg-[#16A34A]/20 text-[#16A34A] dark:text-[#4ADE80] font-semibold'
+                        ? 'bg-[var(--bg-surface)] border border-[var(--border-strong)] text-[var(--text-primary)] font-semibold'
                         : 'bg-[var(--bg-surface)] text-[var(--text-muted)]'
                     }`}
                   >
@@ -590,7 +596,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     disabled={isLocked}
                     data-testid="selected-record-kf-btn"
                     onClick={onInsertKeyframe}
-                    className="h-7 px-2 rounded bg-[#B45309]/25 hover:bg-[#D97706]/35 border border-[#F59E0B]/45 text-[#B45309] dark:text-[#FDE68A] text-[10px] font-semibold disabled:opacity-40 truncate"
+                    className="h-7 px-2 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[10px] font-semibold disabled:opacity-40 truncate"
                   >
                     Record KF (F{currentFrame})
                   </button>
@@ -600,7 +606,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       disabled={isLocked}
                       data-testid="selected-record-kf-next-btn"
                       onClick={onRecordKeyframeAndStep}
-                      className="h-7 px-1.5 rounded bg-[#D97706] hover:bg-[#F59E0B] text-white text-[10px] font-semibold disabled:opacity-40 whitespace-nowrap"
+                      className="h-7 px-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[10px] font-semibold disabled:opacity-40 whitespace-nowrap"
                     >
                       Rec + Next (+6f)
                     </button>
@@ -611,7 +617,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     type="button"
                     data-testid="inspector-quick-export-btn"
                     onClick={onOpenExportStudio}
-                    className="w-full h-6 rounded bg-[var(--accent)]/15 hover:bg-[var(--accent)]/25 border border-[var(--accent)]/40 text-[var(--accent)] text-[10px] font-semibold"
+                    className="w-full h-6 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[10px] font-semibold"
                   >
                     Export Animation Video
                   </button>
@@ -634,10 +640,10 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               return (
                 <div
                   data-testid="rig-hierarchy-badge"
-                  className="px-2 py-1.5 rounded bg-[var(--bg-input)] border border-[#F59E0B]/45 text-[10px] space-y-0.5"
+                  className="px-2 py-1.5 rounded bg-[var(--bg-input)] border border-[var(--border-strong)] text-[10px] space-y-0.5"
                 >
                   {parentLayer && (
-                    <div className="flex items-center gap-1 text-[#D97706] dark:text-[#FDE047]">
+                    <div className="flex items-center gap-1 text-[var(--text-primary)]">
                       <Lock className="w-3 h-3 shrink-0" />
                       <span className="truncate">
                         Rigged Child of <strong>{parentLayer.name}</strong> (Cannot Detach)
@@ -645,7 +651,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     </div>
                   )}
                   {childLayers.length > 0 && (
-                    <div className="text-[#16A34A] dark:text-[#4ADE80] truncate">
+                    <div className="text-[var(--text-secondary)] truncate">
                       Rig Parent → {childLayers.map((c) => c.name).join(', ')}
                     </div>
                   )}
@@ -668,7 +674,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         onClick={() => onSelectLayer?.(l.id)}
                         className={`px-1.5 py-0.5 rounded text-[10px] border truncate max-w-[115px] transition-colors ${
                           isCur
-                            ? 'bg-[var(--accent)] border-[var(--accent)] text-white font-semibold'
+                            ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                             : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         }`}
                       >
@@ -945,7 +951,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                             onClick={() => onChangeToolConfig({ symmetry: sym.id })}
                             className={`h-7 rounded text-[10px] font-medium border ${
                               toolConfig.symmetry === sym.id
-                                ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                                ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                                 : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                             }`}
                           >
@@ -1015,7 +1021,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         onClick={() => onChangeToolConfig({ liquifyMode: m.id })}
                         className={`h-7 rounded text-[10px] font-medium border ${
                           toolConfig.liquifyMode === m.id
-                            ? 'bg-[#38BDF8] border-[#7DD3FC] text-black font-semibold'
+                            ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                             : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                         }`}
                       >
@@ -1066,7 +1072,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         onClick={() => onChangeToolConfig({ paintMode: m.id })}
                         className={`h-8 rounded text-[11px] font-medium border transition-colors ${
                           toolConfig.paintMode === m.id
-                            ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                            ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                             : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                         }`}
                       >
@@ -1086,7 +1092,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         onClick={() => onChangeToolConfig({ closeGapLevel: lvl })}
                         className={`h-7 rounded text-[11px] capitalize border ${
                           toolConfig.closeGapLevel === lvl
-                            ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                            ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                             : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                         }`}
                       >
@@ -1164,7 +1170,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       type="button"
                       disabled={isLocked}
                       onClick={onDeleteSelectedStrokes}
-                      className="h-8 rounded bg-[#DC2626]/20 hover:bg-[#DC2626]/35 text-[#EF4444] text-xs flex items-center justify-center gap-1.5 disabled:opacity-40"
+                      className="h-8 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs flex items-center justify-center gap-1.5 disabled:opacity-40"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Delete</span>
@@ -1196,7 +1202,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         }}
                         className={`h-7 rounded text-[10px] font-medium border ${
                           (activeLayer?.deformerMode ?? toolConfig.boneKind) === bk.id
-                            ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                            ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                             : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                         }`}
                       >
@@ -1210,9 +1216,9 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   <button
                     type="button"
                     onClick={() => onChangeToolConfig({ boneMode: 'pose' })}
-                    className={`h-8 rounded text-xs font-medium border ${
+                      className={`h-8 rounded text-xs font-medium border ${
                       toolConfig.boneMode === 'pose'
-                        ? 'bg-[#22C55E] border-[#4ADE80] text-black font-semibold'
+                        ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                         : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                     }`}
                   >
@@ -1223,7 +1229,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     onClick={() => onChangeToolConfig({ boneMode: 'setup' })}
                     className={`h-8 rounded text-xs font-medium border ${
                       toolConfig.boneMode === 'setup'
-                        ? 'bg-[#F59E0B] border-[#FBBF24] text-black font-semibold'
+                        ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                         : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                     }`}
                   >
@@ -1247,7 +1253,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         >
                           <div className="flex items-center justify-between">
                             <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-primary)]">
-                              <Bone className="w-3.5 h-3.5 text-[#22C55E]" />
+                              <Bone className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
                               {bone.name}
                             </span>
                             <button
@@ -1255,7 +1261,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                               disabled={isLocked}
                               onClick={() => onDeleteBone(bone.id)}
                               aria-label={`Delete bone ${bone.name}`}
-                              className="text-[var(--text-muted)] hover:text-[#EF4444] disabled:opacity-40"
+                              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-40"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1304,7 +1310,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       type="button"
                       disabled={isLocked}
                       onClick={() => onInitLayerDeformer(activeLayer.id, 'curve')}
-                      className="h-8 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11px] font-medium disabled:opacity-40"
+                      className="h-8 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[11px] font-medium disabled:opacity-40"
                     >
                       {activeLayer.curveDeformer ? 'Rebuild Curve' : 'Create Curve'}
                     </button>
@@ -1321,7 +1327,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         type="button"
                         disabled={isLocked}
                         onClick={() => onRemoveLayerDeformer('curve')}
-                        className="col-span-2 h-7 rounded bg-[#DC2626]/20 text-[#EF4444] text-[11px] disabled:opacity-40"
+                        className="col-span-2 h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11px] disabled:opacity-40"
                       >
                         Remove Curve Deformer
                       </button>
@@ -1335,7 +1341,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       type="button"
                       disabled={isLocked}
                       onClick={() => onInitLayerDeformer(activeLayer.id, 'envelope')}
-                      className="h-8 rounded bg-[#EC4899] hover:bg-[#DB2777] text-white text-[11px] font-medium disabled:opacity-40"
+                      className="h-8 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[11px] font-medium disabled:opacity-40"
                     >
                       {activeLayer.envelopeDeformer ? 'Rebuild Cage' : 'Create Cage'}
                     </button>
@@ -1352,7 +1358,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         type="button"
                         disabled={isLocked}
                         onClick={() => onRemoveLayerDeformer('envelope')}
-                        className="col-span-2 h-7 rounded bg-[#DC2626]/20 text-[#EF4444] text-[11px] disabled:opacity-40"
+                        className="col-span-2 h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11px] disabled:opacity-40"
                       >
                         Remove Envelope Cage
                       </button>
@@ -1371,7 +1377,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                           onClick={() => onInitLayerDeformer(activeLayer.id, 'mesh', sz)}
                           className={`h-7 rounded text-[11px] border disabled:opacity-40 ${
                             activeLayer.meshWarp?.cols === sz
-                              ? 'bg-[#06B6D4] border-[#22D3EE] text-black font-semibold'
+                              ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                               : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                           }`}
                         >
@@ -1392,7 +1398,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         type="button"
                         disabled={isLocked}
                         onClick={() => onRemoveLayerDeformer('mesh')}
-                        className="h-7 rounded bg-[#DC2626]/20 text-[#EF4444] text-[11px] disabled:opacity-40"
+                        className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11px] disabled:opacity-40"
                       >
                         Remove Mesh
                       </button>
@@ -1408,7 +1414,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         onClick={() => onChangeToolConfig({ puppetMode: 'addPin' })}
                         className={`h-8 rounded text-[11px] font-medium border ${
                           toolConfig.puppetMode === 'addPin'
-                            ? 'bg-[#F59E0B] border-[#FBBF24] text-black font-semibold'
+                            ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                             : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                         }`}
                       >
@@ -1419,7 +1425,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         onClick={() => onChangeToolConfig({ puppetMode: 'posePin' })}
                         className={`h-8 rounded text-[11px] font-medium border ${
                           toolConfig.puppetMode === 'posePin'
-                            ? 'bg-[#22C55E] border-[#4ADE80] text-black font-semibold'
+                            ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                             : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                         }`}
                       >
@@ -1442,7 +1448,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         type="button"
                         disabled={isLocked}
                         onClick={() => onRemoveLayerDeformer('puppet')}
-                        className="h-7 rounded bg-[#DC2626]/20 text-[#EF4444] text-[11px] disabled:opacity-40"
+                        className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11px] disabled:opacity-40"
                       >
                         Clear All Pins
                       </button>
@@ -1451,6 +1457,168 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 )}
               </div>
             )}
+
+            {/* Distinct Parametric Arc Bend, Twist, Wave, Taper & Bulge Deformer */}
+            {toolConfig.activeTool === 'arcDeform' && activeLayer && (() => {
+              const cid = getExposedDrawingId(activeLayer, currentFrame);
+              const cell = cid ? activeLayer.drawings[cid] : undefined;
+              const allS = cell
+                ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay]
+                : [];
+              let minX = Infinity;
+              let minY = Infinity;
+              let maxX = -Infinity;
+              let maxY = -Infinity;
+              for (const s of allS) {
+                for (const p of s.points) {
+                  if (p.x < minX) minX = p.x;
+                  if (p.y < minY) minY = p.y;
+                  if (p.x > maxX) maxX = p.x;
+                  if (p.y > maxY) maxY = p.y;
+                }
+              }
+              const bounds = Number.isFinite(minX)
+                ? { minX, minY, maxX, maxY }
+                : DEFAULT_ARC_DEFORM.bounds;
+              const activeArc: ArcDeformConfig =
+                activeLayer.keyframes.find((k) => k.frame === currentFrame)?.arcDeformPose ??
+                activeLayer.arcDeform ??
+                createArcDeformFromBounds(bounds);
+              const applyPatch = (patch: Partial<ArcDeformConfig>) => {
+                onUpdateArcDeform?.(activeLayer.id, {
+                  ...activeArc,
+                  ...patch,
+                  enabled: true,
+                  bounds: activeArc.bounds ?? createArcDeformFromBounds(bounds).bounds,
+                });
+              };
+              return (
+                <div className="space-y-3" data-testid="arc-deform-panel">
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Bends, swirls, ripples, tapers, and bulges strokes and fills together as one piece. Keyframeable on the timeline.
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(['vertical', 'horizontal'] as const).map((ax) => (
+                      <button
+                        key={ax}
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => applyPatch({ axis: ax })}
+                        className={`h-7 rounded capitalize text-[11px] font-medium border ${
+                          activeArc.axis === ax
+                            ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
+                            : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {ax} Spine
+                      </button>
+                    ))}
+                  </div>
+                  <StudioSlider
+                    testId="arc-deform-bend"
+                    label="Arc Bend"
+                    min={-180}
+                    max={180}
+                    step={1}
+                    disabled={isLocked}
+                    value={Math.round(activeArc.bendDeg)}
+                    formatValue={(v) => `${Math.round(v)}°`}
+                    onChange={(v) => applyPatch({ bendDeg: v })}
+                  />
+                  <StudioSlider
+                    testId="arc-deform-twist"
+                    label="Twist Swirl"
+                    min={-180}
+                    max={180}
+                    step={1}
+                    disabled={isLocked}
+                    value={Math.round(activeArc.twistDeg)}
+                    formatValue={(v) => `${Math.round(v)}°`}
+                    onChange={(v) => applyPatch({ twistDeg: v })}
+                  />
+                  <StudioSlider
+                    testId="arc-deform-wave-amp"
+                    label="Wave Ripple"
+                    min={0}
+                    max={120}
+                    step={1}
+                    disabled={isLocked}
+                    value={Math.round(activeArc.waveAmp)}
+                    formatValue={(v) => `${Math.round(v)}px`}
+                    onChange={(v) => applyPatch({ waveAmp: v })}
+                  />
+                  <StudioSlider
+                    label="Wave Cycles"
+                    min={1}
+                    max={8}
+                    step={0.5}
+                    disabled={isLocked}
+                    value={activeArc.waveFreq}
+                    formatValue={(v) => `${v.toFixed(1)}x`}
+                    onChange={(v) => applyPatch({ waveFreq: v })}
+                  />
+                  <StudioSlider
+                    label="Wave Phase"
+                    min={0}
+                    max={360}
+                    step={5}
+                    disabled={isLocked}
+                    value={Math.round(activeArc.wavePhase)}
+                    formatValue={(v) => `${Math.round(v)}°`}
+                    onChange={(v) => applyPatch({ wavePhase: v })}
+                  />
+                  <StudioSlider
+                    testId="arc-deform-taper"
+                    label="Taper"
+                    min={-80}
+                    max={80}
+                    step={1}
+                    disabled={isLocked}
+                    value={Math.round(activeArc.taper * 100)}
+                    formatValue={(v) => `${Math.round(v)}%`}
+                    onChange={(v) => applyPatch({ taper: v / 100 })}
+                  />
+                  <StudioSlider
+                    testId="arc-deform-bulge"
+                    label="Mid Bulge"
+                    min={-80}
+                    max={80}
+                    step={1}
+                    disabled={isLocked}
+                    value={Math.round(activeArc.bulge * 100)}
+                    formatValue={(v) => `${Math.round(v)}%`}
+                    onChange={(v) => applyPatch({ bulge: v / 100 })}
+                  />
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isLocked}
+                      onClick={() =>
+                        applyPatch({
+                          bendDeg: 0,
+                          twistDeg: 0,
+                          waveAmp: 0,
+                          wavePhase: 0,
+                          taper: 0,
+                          bulge: 0,
+                        })
+                      }
+                      className="h-8 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[11px] disabled:opacity-40"
+                    >
+                      Reset Pose
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isLocked}
+                      onClick={() => onUpdateArcDeform?.(activeLayer.id, null)}
+                      className="h-8 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11px] disabled:opacity-40"
+                    >
+                      Remove Deformer
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Pro Retouch / Selection / IK / Transform Tool Quick Settings */}
             {(toolConfig.activeTool === 'smudge' ||
@@ -1552,7 +1720,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 type="button"
                 onClick={onAddColourPot}
                 aria-label="Add Colour Pot"
-                className="h-7 px-2 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11px] font-medium flex items-center gap-1"
+                className="h-7 px-2 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[11px] font-medium flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Pot</span>
@@ -1670,7 +1838,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                         type="button"
                         onClick={() => onDeleteColourPot(pot.id)}
                         aria-label={`Delete colour pot ${pot.name}`}
-                        className="text-[var(--text-muted)] hover:text-[#EF4444] p-1"
+                        className="text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -1738,7 +1906,6 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   min={-30}
                   max={130}
                   disabled={isLocked}
-                  accentColor="#F59E0B"
                   value={breakdownBias}
                   formatValue={(v) => `${v}%`}
                   onChange={setBreakdownBias}
@@ -1825,7 +1992,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                     }
                     className={`h-7 rounded text-[11px] border disabled:opacity-40 ${
                       activeEasing.type === preset.type
-                        ? 'bg-[#F59E0B] border-[#FBBF24] text-black font-semibold'
+                        ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                         : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                     }`}
                   >
@@ -1875,7 +2042,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                               onClick={() => onSubstituteDrawing(dId)}
                               className={`h-9 px-2 rounded border text-xs font-mono transition-colors truncate disabled:opacity-40 ${
                                 isCur
-                                  ? 'bg-[var(--accent)] border-[var(--accent)] text-white font-semibold'
+                                  ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                                   : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
                               }`}
                             >
@@ -1924,7 +2091,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       type="button"
                       disabled={isLocked}
                       onClick={() => onStampTemplate(mouth)}
-                      className="h-9 rounded bg-[var(--bg-surface)] hover:bg-[var(--accent)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:text-white font-mono text-xs font-semibold transition-colors disabled:opacity-40"
+                      className="h-9 rounded bg-[var(--bg-surface)] hover:bg-[var(--accent)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:text-[var(--accent-fg)] font-mono text-xs font-semibold transition-colors disabled:opacity-40"
                     >
                       {mouth.phoneme}
                     </button>
@@ -1959,7 +2126,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       type="button"
                       disabled={isLocked}
                       onClick={() => onStampTemplate(tpl)}
-                      className="h-7 px-2.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11px] font-medium shrink-0 disabled:opacity-40"
+                      className="h-7 px-2.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[11px] font-medium shrink-0 disabled:opacity-40"
                     >
                       Insert
                     </button>

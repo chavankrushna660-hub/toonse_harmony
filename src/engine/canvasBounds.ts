@@ -172,10 +172,8 @@ export function sanitizeTransform2D(t: Transform2D): Transform2D {
     scaleY: Math.abs(sanitizeNumber(t.scaleY, 1)) < 0.001 ? 0.001 : sanitizeNumber(t.scaleY, 1),
     scaleZ:
       t.scaleZ === undefined
-        ? 1
-        : Math.abs(sanitizeNumber(t.scaleZ, 1)) < 0.001
-          ? 0.001
-          : sanitizeNumber(t.scaleZ, 1),
+        ? 0
+        : clampNumber(sanitizeNumber(t.scaleZ, 0), 0, 30),
     skewX: sanitizeNumber(t.skewX, 0),
     skewY: sanitizeNumber(t.skewY ?? 0, 0),
     perspectiveX: sanitizeNumber(t.perspectiveX ?? 0, 0),

@@ -122,16 +122,19 @@ export interface VideoExportResult {
 }
 
 /**
- * Picks the best supported browser MediaRecorder video MIME type (WebM VP9 -> VP8 -> WebM -> MP4).
+ * Picks the best supported browser MediaRecorder video MIME type, preferring real MP4 (H.264).
  */
-export function selectSupportedVideoMimeType(preferMp4 = false): {
+export function selectSupportedVideoMimeType(preferMp4 = true): {
   mimeType: string;
   ext: 'webm' | 'mp4';
 } {
   const candidates: Array<{ mimeType: string; ext: 'webm' | 'mp4' }> = preferMp4
     ? [
         { mimeType: 'video/mp4;codecs=avc1.42E01E', ext: 'mp4' },
+        { mimeType: 'video/mp4;codecs=avc1.4D401F', ext: 'mp4' },
+        { mimeType: 'video/mp4;codecs=avc1', ext: 'mp4' },
         { mimeType: 'video/mp4', ext: 'mp4' },
+        { mimeType: 'video/webm;codecs=h264', ext: 'webm' },
         { mimeType: 'video/webm;codecs=vp9', ext: 'webm' },
         { mimeType: 'video/webm;codecs=vp8', ext: 'webm' },
         { mimeType: 'video/webm', ext: 'webm' },
@@ -155,7 +158,7 @@ export function selectSupportedVideoMimeType(preferMp4 = false): {
       }
     }
   }
-  return { mimeType: '', ext: 'webm' };
+  return { mimeType: '', ext: preferMp4 ? 'mp4' : 'webm' };
 }
 
 /**
@@ -360,6 +363,6 @@ export async function exportSceneWebm(
   scene: AnimationScene,
   onProgress?: (pct: number) => void
 ): Promise<boolean> {
-  const res = await exportSceneVideo(scene, onProgress, { preferMp4: false, download: true });
+  const res = await exportSceneVideo(scene, onProgress, { preferMp4: true, download: true });
   return res.ok;
 }

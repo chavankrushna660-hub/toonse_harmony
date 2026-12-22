@@ -145,7 +145,7 @@ export const SceneSettingsModal: React.FC<SceneSettingsModalProps> = ({
           </button>
           <button
             type="submit"
-            className="h-9 px-4 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold"
+            className="h-9 px-4 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold"
           >
             Apply Settings
           </button>

@@ -246,7 +246,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
             <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
-                  <Box className="w-3.5 h-3.5 text-[#A855F7]" />
+                  <Box className="w-3.5 h-3.5 text-[var(--text-primary)]" />
                   <span>Convert &amp; Isolate Workflow</span>
                 </span>
                 <span className="text-[10px] font-mono text-[var(--text-muted)]">
@@ -257,7 +257,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                 <button
                   type="button"
                   onClick={onConvertSelectionToObject}
-                  className="h-8 px-1.5 rounded bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-[10.5px] font-medium flex items-center justify-center gap-1 whitespace-nowrap"
+                  className="h-8 px-1.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[10.5px] font-medium flex items-center justify-center gap-1 whitespace-nowrap"
                 >
                   <Box className="w-3.5 h-3.5 shrink-0" />
                   <span>Convert to Object</span>
@@ -265,7 +265,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => onSeparateSelectionToLayer(false)}
-                  className="h-8 px-1.5 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[var(--text-primary)] hover:text-white text-[10.5px] font-medium flex items-center justify-center gap-1 whitespace-nowrap"
+                  className="h-8 px-1.5 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[var(--text-primary)] hover:text-[var(--accent-fg)] text-[10.5px] font-medium flex items-center justify-center gap-1 whitespace-nowrap"
                 >
                   <Scissors className="w-3.5 h-3.5 shrink-0" />
                   <span>Separate (Ctrl+J)</span>
@@ -315,14 +315,14 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onAddAdjustmentLayer('hueSat', true)}
-                      className="h-7 rounded bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[10px] font-medium"
+                      className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[10px] font-medium"
                     >
                       + Hue/Sat for Sel
                     </button>
                     <button
                       type="button"
                       onClick={() => onAddAdjustmentLayer('solidColor', true)}
-                      className="h-7 rounded bg-[#0EA5E9] hover:bg-[#0284C7] text-white text-[10px] font-medium"
+                      className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[10px] font-medium"
                     >
                       + Recolor Solid
                     </button>
@@ -348,7 +348,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                           onClick={() => onChangeToolConfig({ polyLassoMode: m })}
                           className={`h-7 rounded text-[11px] capitalize ${
                             (toolConfig.polyLassoMode ?? 'polygonal') === m
-                              ? 'bg-[var(--accent)] text-white'
+                              ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                               : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                           }`}
                         >
@@ -379,14 +379,14 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     <button
                       type="button"
                       onClick={onApplySelectionAsLayerMask}
-                      className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[var(--text-primary)] hover:text-white text-[10px]"
+                      className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[var(--text-primary)] hover:text-[var(--accent-fg)] text-[10px]"
                     >
                       Save as Layer Mask
                     </button>
                     <button
                       type="button"
                       onClick={onClearSelection}
-                      className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[#DC2626] text-[var(--text-secondary)] hover:text-white text-[10px]"
+                      className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[10px]"
                     >
                       Deselect (Ctrl+D)
                     </button>
@@ -416,7 +416,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     <button
                       type="button"
                       onClick={onInitPerspectiveWarp}
-                      className="h-7 rounded bg-[#A21CAF] hover:bg-[#86198F] text-white text-[10px] font-medium"
+                      className="h-7 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[10px] font-medium"
                     >
                       Init Quad
                     </button>
@@ -430,7 +430,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     <button
                       type="button"
                       onClick={onRemovePerspectiveWarp}
-                      className="h-7 rounded bg-[#DC2626]/20 text-[#EF4444] text-[10px]"
+                      className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[10px]"
                     >
                       Remove
                     </button>
@@ -444,7 +444,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     Drag any blue IK tip ring on a rigged bone chain to bend the entire limb via FABRIK IK.
                   </p>
                   <div className="pt-1 border-t border-[var(--border-subtle)] space-y-2">
-                    <div className="text-[11px] font-medium text-[#F59E0B]">Follow-Through Spring Baker</div>
+                    <div className="text-[11px] font-medium text-[var(--text-primary)]">Follow-Through Spring Baker</div>
                     <StudioSlider
                       label="Stiffness"
                       min={10}
@@ -464,7 +464,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onBakeSpringPhysics(springStiff / 100, springDamp / 100)}
-                      className="w-full h-7 rounded bg-[#D97706] hover:bg-[#B45309] text-white text-[11px] font-medium"
+                      className="w-full h-7 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[11px] font-medium"
                     >
                       Bake Secondary Spring Motion
                     </button>
@@ -488,7 +488,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                         onClick={() => onChangeToolConfig({ healMode: m.id })}
                         className={`h-7 rounded text-[10px] font-medium ${
                           (toolConfig.healMode ?? 'remove') === m.id
-                            ? 'bg-[#F59E0B] text-[#18181B]'
+                            ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                             : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                         }`}
                       >
@@ -544,7 +544,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => onChangeToolConfig({ cloneSource: null })}
-                    className="w-full h-7 rounded bg-[var(--bg-elevated)] hover:bg-[#22C55E] hover:text-[#18181B] text-[var(--text-primary)] text-[11px] font-medium"
+                    className="w-full h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[11px] font-medium"
                   >
                     Re-Pick Sample Point (Next Tap)
                   </button>
@@ -590,7 +590,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                         onClick={() => onChangeToolConfig({ gradientType: g })}
                         className={`h-7 rounded text-[11px] capitalize ${
                           (toolConfig.gradientType ?? 'linear') === g
-                            ? 'bg-[var(--accent)] text-white'
+                            ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                             : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                         }`}
                       >
@@ -624,7 +624,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                       onClick={() => onChangeToolConfig({ freezeEraseMode: false })}
                       className={`h-7 rounded text-[11px] ${
                         !toolConfig.freezeEraseMode
-                          ? 'bg-[#EF4444] text-white'
+                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                           : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                       }`}
                     >
@@ -635,7 +635,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                       onClick={() => onChangeToolConfig({ freezeEraseMode: true })}
                       className={`h-7 rounded text-[11px] ${
                         toolConfig.freezeEraseMode
-                          ? 'bg-[#38BDF8] text-[#18181B]'
+                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                           : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                       }`}
                     >
@@ -653,7 +653,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                   <button
                     type="button"
                     onClick={onClearFreezeMask}
-                    className="w-full h-7 rounded bg-[#DC2626]/20 text-[#EF4444] text-[11px]"
+                    className="w-full h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[11px]"
                   >
                     Clear Freeze Mask
                   </button>
@@ -671,7 +671,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                         key={r}
                         type="button"
                         onClick={() => onSetCropAspect(r)}
-                        className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[10px] text-[var(--text-primary)] hover:text-white font-mono"
+                        className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[10px] text-[var(--text-primary)] hover:text-[var(--accent-fg)] font-mono"
                       >
                         {r}
                       </button>
@@ -686,7 +686,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     <button
                       type="button"
                       onClick={onApplyCrop}
-                      className="h-7 rounded bg-[#22C55E] hover:bg-[#16A34A] text-[#18181B] text-[11px] font-semibold flex items-center justify-center gap-1"
+                      className="h-7 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[11px] font-semibold flex items-center justify-center gap-1"
                     >
                       <Crop className="w-3.5 h-3.5" />
                       <span>Apply Crop</span>
@@ -736,7 +736,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => onSelectTool(item.id)}
-                      className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[10px] text-[var(--text-primary)] hover:text-white text-left truncate"
+                      className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[10px] text-[var(--text-primary)] hover:text-[var(--accent-fg)] text-left truncate"
                     >
                       {item.label}
                     </button>
@@ -754,7 +754,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
               <button
                 type="button"
                 onClick={onAddDrawingLayer}
-                className="h-8 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[var(--text-primary)] hover:text-white text-[11px] font-medium flex items-center justify-center gap-1"
+                className="h-8 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[var(--text-primary)] hover:text-[var(--accent-fg)] text-[11px] font-medium flex items-center justify-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add Layer</span>
@@ -762,7 +762,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
               <button
                 type="button"
                 onClick={() => pngInputRef.current?.click()}
-                className="h-8 px-2 rounded bg-[#0284C7] hover:bg-[#0369A1] text-white text-[11px] font-medium flex items-center justify-center gap-1"
+                className="h-8 px-2 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[11px] font-medium flex items-center justify-center gap-1"
               >
                 <ImagePlus className="w-3.5 h-3.5" />
                 <span>Import PNG</span>
@@ -770,7 +770,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
               <button
                 type="button"
                 onClick={() => onAddAdjustmentLayer('hueSat', hasActiveSelection)}
-                className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:text-white text-[10px] flex items-center justify-center gap-1"
+                className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[10px] flex items-center justify-center gap-1"
               >
                 <SlidersHorizontal className="w-3 h-3" />
                 <span>+ Hue/Sat Adj</span>
@@ -778,7 +778,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
               <button
                 type="button"
                 onClick={() => onAddAdjustmentLayer('solidColor', hasActiveSelection)}
-                className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[#EC4899] border border-[var(--border-subtle)] text-[var(--text-primary)] hover:text-white text-[10px] flex items-center justify-center gap-1"
+                className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-[10px] flex items-center justify-center gap-1"
               >
                 <Layers className="w-3 h-3" />
                 <span>+ Solid Recolor</span>
@@ -838,7 +838,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                               commitRename(layer.id);
                             }}
                             aria-label="Confirm layer rename"
-                            className="w-5 h-5 rounded bg-[var(--accent)] text-white flex items-center justify-center shrink-0"
+                            className="w-5 h-5 rounded bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center shrink-0"
                           >
                             <Check className="w-3 h-3" />
                           </button>
@@ -858,17 +858,17 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                             {layer.name}
                           </span>
                           {layer.isSmartObject && (
-                            <span className="px-1 rounded bg-[#7C3AED]/25 text-[#A855F7] text-[9px] shrink-0">
+                            <span className="px-1 rounded bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[9px] shrink-0">
                               OBJ
                             </span>
                           )}
                           {layer.type === 'image' && (
-                            <span className="px-1 rounded bg-[#0284C7]/25 text-[#38BDF8] text-[9px] shrink-0">
+                            <span className="px-1 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] text-[9px] shrink-0">
                               PNG
                             </span>
                           )}
                           {layer.type === 'adjustment' && (
-                            <span className="px-1 rounded bg-[#F59E0B]/25 text-[#F59E0B] text-[9px] shrink-0">
+                            <span className="px-1 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] text-[9px] shrink-0">
                               ADJ
                             </span>
                           )}
@@ -896,7 +896,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                             onClick={() => onToggleLayerLock(layer.id)}
                             aria-label={`${layer.locked ? 'Unlock' : 'Lock'} ${layer.name}`}
                             className={`w-5 h-5 rounded hover:bg-[var(--bg-hover)] flex items-center justify-center ${
-                              layer.locked ? 'text-[#F59E0B]' : 'text-[var(--text-muted)]'
+                              layer.locked ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
                             }`}
                           >
                             {layer.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
@@ -925,7 +925,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                             type="button"
                             onClick={() => onDeleteLayer(layer.id)}
                             aria-label={`Remove ${layer.name}`}
-                            className="w-5 h-5 rounded hover:bg-[#DC2626] flex items-center justify-center text-[var(--text-muted)] hover:text-white"
+                            className="w-5 h-5 rounded hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                           >
                             <Trash2 className="w-3 h-3" />
                           </button>
@@ -940,7 +940,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                           onClick={() => onToggleClippingMask(layer.id)}
                           className={`px-1.5 py-0.5 rounded text-[10px] ${
                             layer.clippedToLayerId
-                              ? 'bg-[#0284C7] text-white'
+                              ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                               : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                           }`}
                         >
@@ -951,7 +951,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                           onClick={() => onToggleSmartObject(layer.id)}
                           className={`px-1.5 py-0.5 rounded text-[10px] ${
                             layer.isSmartObject
-                              ? 'bg-[#7C3AED] text-white'
+                              ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                               : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
                           }`}
                         >
@@ -977,7 +977,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                             <button
                               type="button"
                               onClick={() => onClearLayerMask(layer.id)}
-                              className="px-1.5 py-0.5 rounded bg-[#DC2626]/20 text-[#EF4444] text-[10px]"
+                              className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[10px]"
                             >
                               Drop Mask
                             </button>
@@ -991,8 +991,8 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
             </div>
 
             {activeLayer?.type === 'adjustment' && activeLayer.adjustment && (
-              <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[#F59E0B]/40 space-y-2">
-                <div className="text-[11px] font-semibold text-[#F59E0B]">
+              <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] space-y-2">
+                <div className="text-[11px] font-semibold text-[var(--text-primary)]">
                   Adjustment Layer ({activeLayer.adjustment.kind})
                 </div>
                 {activeLayer.adjustment.kind === 'hueSat' && (
@@ -1068,7 +1068,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                         onClick={() => onSubstituteDrawing(id)}
                         className={`h-9 rounded border text-[11px] font-mono font-semibold ${
                           exposedId === id
-                            ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                            ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                             : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--accent)]'
                         }`}
                       >
@@ -1101,7 +1101,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
             </div>
 
             <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
-              <div className="text-[11px] font-semibold text-[#F59E0B] flex items-center gap-1.5">
+              <div className="text-[11px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
                 <Mic className="w-3.5 h-3.5" />
                 <span>Auto Lip-Sync (8 Phonemes A–G, X)</span>
               </div>
@@ -1116,7 +1116,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
               <button
                 type="button"
                 onClick={() => onGenerateAutoLipSync(dialogueText)}
-                className="w-full h-8 rounded bg-[#D97706] hover:bg-[#B45309] text-white text-[11px] font-medium"
+                className="w-full h-8 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[11px] font-medium"
               >
                 Generate Mouth Symbol &amp; Keyframes
               </button>
@@ -1124,7 +1124,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => onGenerateAutoLipSync('', audioLayers[0].id)}
-                  className="w-full h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[10px] text-[var(--text-primary)] hover:text-white"
+                  className="w-full h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] text-[10px] text-[var(--text-primary)] hover:text-[var(--accent-fg)]"
                 >
                   Sync from Audio: {audioLayers[0].name}
                 </button>
@@ -1132,7 +1132,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
             </div>
 
             <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
-              <div className="text-[11px] font-semibold text-[#A855F7]">
+              <div className="text-[11px] font-semibold text-[var(--text-primary)]">
                 2.5D Parallax Turn &amp; 360° Angles
               </div>
               <StudioSlider
@@ -1165,7 +1165,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                       }
                       className={`h-8 rounded text-[9px] font-medium border flex flex-col items-center justify-center ${
                         assigned
-                          ? 'bg-[#7C3AED]/25 border-[#A855F7] text-[var(--text-primary)]'
+                          ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                           : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-muted)]'
                       }`}
                     >
@@ -1207,7 +1207,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     onSaveLayerComp(compName || `Pose ${(scene.layerComps?.length ?? 0) + 1}`);
                     setCompName('');
                   }}
-                  className="h-8 px-3 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11px] font-medium shrink-0"
+                  className="h-8 px-3 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[11px] font-medium shrink-0"
                 >
                   Save
                 </button>
@@ -1235,7 +1235,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => onApplyLayerComp(comp)}
-                      className="px-2 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[10px]"
+                      className="px-2 py-1 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[10px]"
                     >
                       Apply
                     </button>
@@ -1243,7 +1243,7 @@ export const ProStudioPanel: React.FC<ProStudioPanelProps> = ({
                       type="button"
                       onClick={() => onDeleteLayerComp(comp.id)}
                       aria-label={`Delete comp ${comp.name}`}
-                      className="w-6 h-6 rounded hover:bg-[#DC2626] flex items-center justify-center text-[var(--text-muted)] hover:text-white"
+                      className="w-6 h-6 rounded hover:bg-[var(--bg-hover)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>

@@ -118,7 +118,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onNewScene();
                 }}
-                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] flex items-center gap-2.5"
               >
                 <FilePlus className="w-3.5 h-3.5" />
                 <span>New Blank Scene</span>
@@ -130,7 +130,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onLoadDemo();
                 }}
-                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] flex items-center gap-2.5"
               >
                 <Layers className="w-3.5 h-3.5" />
                 <span>Load Demo Rig (Fox)</span>
@@ -143,7 +143,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   fileInputRef.current?.click();
                 }}
-                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] flex items-center gap-2.5"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
                 <span>Open .toonse.json</span>
@@ -155,7 +155,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onSaveJson();
                 }}
-                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] flex items-center gap-2.5"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>Save Project (.json)</span>
@@ -168,7 +168,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onExportPng();
                 }}
-                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] flex items-center gap-2.5"
               >
                 <ImageIcon className="w-3.5 h-3.5" />
                 <span>Export Frame (PNG)</span>
@@ -180,7 +180,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onExportSpriteSheet();
                 }}
-                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] flex items-center gap-2.5"
               >
                 <Layers className="w-3.5 h-3.5" />
                 <span>Export Sprite Sheet</span>
@@ -192,7 +192,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onOpenExportStudio();
                 }}
-                className="w-full px-3 py-2 text-left text-[var(--accent)] font-medium hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--accent)] font-medium hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] flex items-center gap-2.5"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Export Studio (GIF / ZIP / SVG / Video)</span>
@@ -204,7 +204,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onExportWebm();
                 }}
-                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] flex items-center gap-2.5"
               >
                 <Film className="w-3.5 h-3.5" />
                 <span>Quick Render Movie (.webm)</span>
@@ -217,7 +217,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   setMenuOpen(false);
                   onOpenSceneSettings();
                 }}
-                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-white flex items-center gap-2.5"
+                className="w-full px-3 py-2 text-left text-[var(--text-primary)] hover:bg-[var(--accent)] hover:text-[var(--accent-fg)] flex items-center gap-2.5"
               >
                 <Settings2 className="w-3.5 h-3.5" />
                 <span>Scene Settings (FPS / Size)</span>
@@ -255,7 +255,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               aria-pressed={active}
               className={`h-7 px-2 sm:px-2.5 rounded text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                 active
-                  ? 'bg-[var(--accent)] text-white shadow-xs'
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)] shadow-xs'
                   : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
               }`}
             >
@@ -308,7 +308,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           title="Play / Pause (Space)"
           className={`h-8 px-2 sm:px-2.5 rounded flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
             isPlaying
-              ? 'bg-[#DC2626] text-white'
+              ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold'
               : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)]'
           }`}
         >
@@ -325,7 +325,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             title="Layers, Masks, Symbols, Perspective & Lip-Sync Panel"
             className={`h-8 px-2.5 rounded flex items-center gap-1.5 text-[11px] sm:text-xs font-medium whitespace-nowrap shrink-0 transition-colors border ${
               proStudioOpen
-                ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                 : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border-[var(--border-strong)] text-[var(--text-primary)]'
             }`}
           >
@@ -339,7 +339,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={onOpenExportStudio}
           disabled={exportProgress !== null}
           aria-label="Open Export Studio"
-          className="hidden sm:flex h-8 px-3 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
+          className="hidden sm:flex h-8 px-3 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-medium items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors disabled:opacity-60"
         >
           <Download className="w-3.5 h-3.5" />
           <span>{exportProgress !== null ? `${exportProgress}%` : 'Export'}</span>

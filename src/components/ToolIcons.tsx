@@ -434,6 +434,14 @@ export const ToolSvgIcon: React.FC<{ toolId: ToolId; className?: string }> = ({
           <polygon points="10,2.8 12.2,7.3 17.2,8 13.6,11.5 14.5,16.5 10,14.1 5.5,16.5 6.4,11.5 2.8,8 7.8,7.3" />
         </svg>
       );
+    case 'arcDeform':
+      return (
+        <svg {...base}>
+          <path d="M3.2 14.5C5.2 6.2 9.4 5.2 10.6 9.8C11.8 14.4 15.2 13.4 16.8 5.2" />
+          <circle cx="3.2" cy="14.5" r="1.4" fill="currentColor" stroke="none" />
+          <circle cx="16.8" cy="5.2" r="1.4" fill="currentColor" stroke="none" />
+        </svg>
+      );
 
     default:
       return (

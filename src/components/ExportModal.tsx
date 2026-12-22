@@ -1,113 +1,108 @@
 import React, { useState } from 'react';
+import { Film, X } from 'lucide-react';
+import { render3DStageFrameToContext, Stage3DWorldStyle } from './Stage3DView';
 import {
-  Download,
-  FileCode2,
-  FileJson,
-  Film,
-  FolderArchive,
-  Image as ImageIcon,
-  LayoutGrid,
-  X,
-} from 'lucide-react';
-import {
-  exportAnimatedGifFile,
-  exportFrameSvgFile,
-  exportGameRigJson,
-  exportPngSequenceZip,
-  exportSpriteSheetWithAtlasZip,
-  exportTransparentPngFrame,
-} from '../engine/exporters';
-import {
-  exportSceneJson,
   exportSceneVideo,
   selectSupportedVideoMimeType,
   triggerDownload,
 } from '../engine/storage';
 import { AnimationScene } from '../engine/types';
-import { render3DStageFrameToContext, Stage3DWorldStyle } from './Stage3DView';
-import { StudioToggle } from './StudioControls';
 
 interface ExportModalProps {
-  open?: boolean;
+  open: boolean;
   scene: AnimationScene;
   currentFrame: number;
   onClose: () => void;
   onStatusMessage: (msg: string) => void;
 }
 
+/**
+ * Single MP4 Export Modal.
+ * All other export formats (WebM, GIF, PNG sequence, Sprite Sheet, SVG, PNG frame, JSON)
+ * have been strictly removed per user request — only ONE single MP4 video export remains.
+ */
 export const ExportModal: React.FC<ExportModalProps> = ({
-  open = true,
+  open,
   scene,
-  currentFrame,
   onClose,
   onStatusMessage,
 }) => {
-  const [transparentBg, setTransparentBg] = useState(false);
-  const [export3DWorldStyle, setExport3DWorldStyle] = useState<Stage3DWorldStyle>('white');
-  const [busyLabel, setBusyLabel] = useState<string | null>(null);
-  const [progress, setProgress] = useState<number>(0);
-  const [lastResult, setLastResult] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [statusLabel, setStatusLabel] = useState('');
+  const [exportError, setExportError] = useState('');
 
   if (!open) return null;
 
   const layersIn3D = scene.layers.filter(
     (l) => (l.type === 'drawing' || l.type === 'image') && l.in3DSpace
   );
+  const has3D = layersIn3D.length > 0;
+  const exportSource: '2d' | '3d' = has3D ? '3d' : '2d';
 
-  const export3DStageVideo = async (): Promise<string> => {
+  const exportClean3DMp4 = async (
+    onProg: (p: number) => void,
+    worldStyle: Stage3DWorldStyle = 'white'
+  ) => {
+    const baseName = scene.name.replace(/\.[^.]+$/, '') || 'ToonSe_3D';
     if (typeof MediaRecorder === 'undefined') {
-      throw new Error('Video recording is not supported in this browser.');
+      return { ok: false, filename: `${baseName}.mp4`, size: 0, error: 'MediaRecorder is not supported in this browser.' };
     }
+
     const exportW = Math.max(2, scene.width & ~1);
     const exportH = Math.max(2, scene.height & ~1);
-    const cam = {
-      viewportW: exportW,
-      viewportH: exportH,
-      sceneW: scene.width,
-      sceneH: scene.height,
-      yawDeg: -24,
-      pitchDeg: 14,
-      zoom: 1,
-      panX: 0,
-      panY: 0,
-      panZ: 0,
-      camDist: 1450,
-    };
-
-    const offCanvas = document.createElement('canvas');
-    offCanvas.width = exportW;
-    offCanvas.height = exportH;
-    offCanvas.style.position = 'fixed';
-    offCanvas.style.left = '-10000px';
-    offCanvas.style.top = '-10000px';
-    offCanvas.style.width = `${exportW}px`;
-    offCanvas.style.height = `${exportH}px`;
-    offCanvas.style.pointerEvents = 'none';
-    offCanvas.style.opacity = '0.001';
-    document.body.appendChild(offCanvas);
+    const canvas = document.createElement('canvas');
+    canvas.width = exportW;
+    canvas.height = exportH;
+    canvas.style.position = 'fixed';
+    canvas.style.left = '-10000px';
+    canvas.style.top = '-10000px';
+    canvas.style.width = `${exportW}px`;
+    canvas.style.height = `${exportH}px`;
+    canvas.style.pointerEvents = 'none';
+    canvas.style.opacity = '0.001';
+    document.body.appendChild(canvas);
 
     let stream: MediaStream | null = null;
     try {
-      const ctx = offCanvas.getContext('2d', { alpha: false });
-      if (!ctx) throw new Error('Could not initialize 3D export canvas.');
+      const ctx = canvas.getContext('2d', { alpha: false });
+      if (!ctx) {
+        return { ok: false, filename: `${baseName}.mp4`, size: 0, error: 'Could not initialize export canvas.' };
+      }
+
+      const cam = {
+        viewportW: exportW,
+        viewportH: exportH,
+        sceneW: scene.width,
+        sceneH: scene.height,
+        yawDeg: -24,
+        pitchDeg: 14,
+        zoom: 1.0,
+        panX: 0,
+        panY: 0,
+        panZ: 0,
+        camDist: 1450,
+      };
+
+      // Strictly clean drawings-only pass: forExport=true strips ALL wires, grid, axes, labels, bounds, and overlays!
       render3DStageFrameToContext(ctx, exportW, exportH, scene, 1, layersIn3D, cam, {
         forExport: true,
-        worldStyle: export3DWorldStyle,
+        worldStyle,
       });
 
       const targetFps = Math.max(6, Math.min(60, scene.fps || 24));
       const capFn = (
-        offCanvas as HTMLCanvasElement & { captureStream?: (fps?: number) => MediaStream }
+        canvas as HTMLCanvasElement & { captureStream?: (fps?: number) => MediaStream }
       ).captureStream;
       if (typeof capFn !== 'function') {
-        throw new Error('Canvas captureStream() is not available in this browser.');
+        return { ok: false, filename: `${baseName}.mp4`, size: 0, error: 'Canvas captureStream() is unavailable.' };
       }
 
-      stream = capFn.call(offCanvas, targetFps);
+      stream = capFn.call(canvas, targetFps);
       const videoTrack = stream.getVideoTracks()[0] as
         | (MediaStreamTrack & { requestFrame?: () => void })
         | undefined;
-      const chosen = selectSupportedVideoMimeType(false);
+      const chosen = selectSupportedVideoMimeType(true);
       let recorder: MediaRecorder;
       try {
         recorder = chosen.mimeType
@@ -120,10 +115,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         recorder = new MediaRecorder(stream);
       }
 
-      const actualMime = recorder.mimeType || chosen.mimeType || 'video/webm';
-      const ext = actualMime.includes('mp4') ? 'mp4' : 'webm';
-      const baseName = scene.name.replace(/\.[^.]+$/, '') || 'ToonSe_3D';
-      const filename = `${baseName}_3D.${ext}`;
+      const actualMime = recorder.mimeType || chosen.mimeType || 'video/mp4';
+      const filename = `${baseName}_3D.mp4`;
 
       const chunks: Blob[] = [];
       const stopped = new Promise<Blob>((resolve, reject) => {
@@ -131,30 +124,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           if (ev.data && ev.data.size > 0) chunks.push(ev.data);
         };
         recorder.onerror = (ev) => {
-          reject(
-            new Error(`3D recording failed: ${String((ev as { error?: unknown }).error ?? 'unknown')}`)
-          );
+          reject(new Error(`Recording error: ${String((ev as { error?: unknown }).error ?? 'unknown')}`));
         };
-        recorder.onstop = () => resolve(new Blob(chunks, { type: actualMime }));
+        recorder.onstop = () => {
+          resolve(new Blob(chunks, { type: actualMime }));
+        };
       });
 
       recorder.start(100);
+      onProg(2);
       const frameMs = Math.max(16, Math.round(1000 / targetFps));
       const totalFrames = Math.max(1, scene.totalFrames);
 
       for (let f = 1; f <= totalFrames; f++) {
         render3DStageFrameToContext(ctx, exportW, exportH, scene, f, layersIn3D, cam, {
           forExport: true,
-          worldStyle: export3DWorldStyle,
+          worldStyle,
         });
         if (videoTrack && typeof videoTrack.requestFrame === 'function') {
           try {
             videoTrack.requestFrame();
           } catch {
-            // Ignore
+            // Ignore if unsupported
           }
         }
-        setProgress(Math.min(95, Math.round((f / totalFrames) * 95)));
+        onProg(Math.min(95, Math.round((f / totalFrames) * 95)));
         await new Promise<void>((res) => {
           requestAnimationFrame(() => window.setTimeout(res, frameMs));
         });
@@ -172,319 +166,127 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       }
 
       const blob = await stopped;
-      setProgress(100);
-      if (blob.size <= 0) throw new Error('3D video recording produced an empty file.');
+      onProg(100);
+      if (blob.size <= 0) {
+        return { ok: false, filename, size: 0, error: 'Encoded video produced 0 bytes.' };
+      }
       triggerDownload(blob, filename);
-      const kb = Math.max(1, Math.round(blob.size / 1024));
-      return `Exported 3D Space video ${filename} (${kb} KB · ${export3DWorldStyle === 'white' ? 'White World' : 'Dark Wired'})`;
+      return { ok: true, filename, size: blob.size };
+    } catch (err) {
+      return {
+        ok: false,
+        filename: `${baseName}_3D.mp4`,
+        size: 0,
+        error: err instanceof Error ? err.message : 'MP4 export failed.',
+      };
     } finally {
       if (stream) stream.getTracks().forEach((t) => t.stop());
-      if (offCanvas.parentNode) offCanvas.parentNode.removeChild(offCanvas);
+      if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
     }
   };
 
-  const runAsync = async (label: string, fn: () => Promise<string | void>) => {
-    setBusyLabel(label);
-    setProgress(5);
-    setLastResult(null);
-    try {
-      const msg = await fn();
-      const finalMsg = msg || `${label} exported cleanly!`;
-      setLastResult(finalMsg);
-      onStatusMessage(finalMsg);
-    } catch (err) {
-      const errMsg = `Export failed: ${err instanceof Error ? err.message : 'Unknown error'}`;
-      setLastResult(errMsg);
-      onStatusMessage(errMsg);
-    } finally {
-      setBusyLabel(null);
-      setProgress(0);
+  const handleExportMp4 = async () => {
+    setBusy(true);
+    setProgress(0);
+    setExportError('');
+    setStatusLabel(
+      exportSource === '3d'
+        ? 'Recording 3D animation (drawings only) to MP4...'
+        : 'Encoding scene animation to MP4...'
+    );
+
+    const res =
+      exportSource === '3d'
+        ? await exportClean3DMp4(setProgress, 'white')
+        : await exportSceneVideo(scene, setProgress, { preferMp4: true, download: true });
+
+    setBusy(false);
+    setStatusLabel('');
+
+    if (res.ok) {
+      const kb = (res.size / 1024).toFixed(0);
+      const savedName = res.filename.replace(/\.webm$/i, '.mp4');
+      onStatusMessage(`Saved MP4 video: ${savedName} (${kb} KB)`);
+    } else {
+      const msg = res.error || 'MP4 export failed on this browser.';
+      setExportError(msg);
+      onStatusMessage(msg);
     }
   };
 
   return (
     <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="ToonSe Export Studio"
-      className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3"
+      aria-label="Export MP4 Video"
     >
-      <div className="w-full max-w-2xl bg-[var(--bg-panel)] border border-[var(--border-strong)] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="h-12 px-4 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2">
-            <Download className="w-4 h-4 text-[var(--accent)]" />
-            <h2 className="text-sm font-semibold text-[var(--text-primary)]">ToonSe Real Production Export</h2>
-            <span className="text-[11px] font-mono text-[var(--text-muted)] hidden sm:inline">
-              {scene.width}×{scene.height} · {scene.fps}fps · {scene.totalFrames} frames
-            </span>
+      <div className="w-full max-w-[420px] rounded-xl bg-[var(--bg-panel)] border border-[var(--border-strong)] shadow-2xl overflow-hidden flex flex-col">
+        <div className="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              Export MP4 Video
+            </h2>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              {scene.width}x{scene.height} · {scene.fps} fps · {scene.totalFrames} frames
+            </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Export Studio"
-            className="w-8 h-8 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] flex items-center justify-center"
+            aria-label="Close export modal"
+            className="w-8 h-8 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] flex items-center justify-center"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 overflow-y-auto space-y-4">
-          {/* Global Export Options */}
-          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
-            <StudioToggle
-              checked={transparentBg}
-              onChange={setTransparentBg}
-              label="Transparent Alpha Channel (PNG / Sequence / Sprite Sheet)"
-            />
-            <span className="text-[11px] font-mono text-[var(--accent)]">
-              Frame {currentFrame}/{scene.totalFrames}
-            </span>
+        <div className="p-5 space-y-4">
+          <div className="p-3.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-start gap-3">
+            <Film className="w-5 h-5 text-[var(--text-primary)] shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="text-xs font-semibold text-[var(--text-primary)]">
+                MP4 Video (.mp4)
+              </div>
+              <div className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                {exportSource === '3d'
+                  ? `Exports ${layersIn3D.length} animated 3D drawing${layersIn3D.length === 1 ? '' : 's'} only — no grid, wires, axes, handles, or overlays.`
+                  : 'Exports your animated 2D canvas sequence as a single MP4 video file.'}
+              </div>
+            </div>
           </div>
 
-          {busyLabel && (
-            <div className="p-3 rounded-lg bg-[var(--accent)]/15 border border-[var(--accent)] space-y-1.5">
-              <div className="flex justify-between text-xs text-[var(--text-primary)] font-medium">
-                <span>Rendering {busyLabel}…</span>
-                <span className="font-mono">{progress}%</span>
+          <button
+            type="button"
+            data-testid="export-video-mp4-btn"
+            disabled={busy}
+            onClick={handleExportMp4}
+            className="w-full h-11 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+          >
+            <Film className="w-4 h-4" />
+            <span>{busy ? `Exporting MP4 (${progress}%)...` : 'Export MP4 Video'}</span>
+          </button>
+
+          {exportError && (
+            <div className="p-2.5 rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[11px] text-[var(--text-primary)]">
+              {exportError}
+            </div>
+          )}
+
+          {busy && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-mono text-[var(--text-primary)]">
+                <span>{statusLabel}</span>
+                <span>{progress}%</span>
               </div>
-              <div className="h-2 rounded-full bg-[var(--bg-track)] overflow-hidden">
+              <div className="h-2 rounded-full bg-[var(--bg-input)] overflow-hidden">
                 <div
                   className="h-full bg-[var(--accent)] transition-all duration-150"
-                  style={{ width: `${Math.max(6, progress)}%` }}
+                  style={{ width: `${progress}%` }}
                 />
               </div>
             </div>
           )}
-
-          {lastResult && !busyLabel && (
-            <div
-              data-testid="export-result-banner"
-              className="p-2.5 rounded-lg bg-[#16A34A]/15 border border-[#22C55E]/50 text-xs text-[#16A34A] dark:text-[#BBF7D0]"
-            >
-              {lastResult}
-            </div>
-          )}
-
-          {/* Export Format Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              data-testid="export-video-webm-btn"
-              disabled={Boolean(busyLabel)}
-              onClick={() =>
-                runAsync('Real Video (WebM)', async () => {
-                  const res = await exportSceneVideo(scene, setProgress, {
-                    preferMp4: false,
-                    download: true,
-                  });
-                  if (!res.ok) throw new Error(res.error || 'Video encoding failed');
-                  const kb = Math.max(1, Math.round(res.size / 1024));
-                  return `Exported ${res.filename} (${kb} KB · ${res.mimeType})`;
-                })
-              }
-              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--accent)]/70 text-left transition-colors disabled:opacity-50"
-            >
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
-                <Film className="w-4 h-4 text-[#3B82F6]" />
-                <span>Real Video (.webm)</span>
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Full-resolution multi-frame video render with all layers, 3D cameras, bones &amp; deformers.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              data-testid="export-video-mp4-btn"
-              disabled={Boolean(busyLabel)}
-              onClick={() =>
-                runAsync('Real Video (MP4 / H.264)', async () => {
-                  const res = await exportSceneVideo(scene, setProgress, {
-                    preferMp4: true,
-                    download: true,
-                  });
-                  if (!res.ok) throw new Error(res.error || 'Video encoding failed');
-                  const kb = Math.max(1, Math.round(res.size / 1024));
-                  return `Exported ${res.filename} (${kb} KB · ${res.mimeType})`;
-                })
-              }
-              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#38BDF8] text-left transition-colors disabled:opacity-50"
-            >
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
-                <Film className="w-4 h-4 text-[#38BDF8]" />
-                <span>MP4 Video (Auto-Fallback WebM)</span>
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Encodes H.264 MP4 where supported by browser/Android, or falls back cleanly to WebM.
-              </p>
-            </button>
-
-            {layersIn3D.length > 0 && (
-              <div className="p-3 rounded-lg bg-[var(--bg-surface)] border border-[#F59E0B]/50 sm:col-span-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
-                    <Film className="w-4 h-4 text-[#F59E0B]" />
-                    <span>3D Space Animation Video ({layersIn3D.length} 3D layer{layersIn3D.length === 1 ? '' : 's'})</span>
-                  </div>
-                  <p className="text-[11px] text-[var(--text-muted)]">
-                    Renders all animated 3D keyframes directly from 3D Space in your chosen backdrop style.
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExport3DWorldStyle((w) => (w === 'white' ? 'darkWired' : 'white'))
-                    }
-                    className="h-7 px-2 rounded text-[11px] font-medium border border-[var(--border-strong)] bg-[var(--bg-input)] text-[var(--text-primary)]"
-                  >
-                    {export3DWorldStyle === 'white' ? 'White World' : 'Dark Wired'}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="export-video-3d-btn"
-                    disabled={Boolean(busyLabel)}
-                    onClick={() => runAsync('3D Space Video', export3DStageVideo)}
-                    className="h-7 px-3 rounded bg-[#D97706] hover:bg-[#F59E0B] text-white text-[11px] font-semibold disabled:opacity-50"
-                  >
-                    Export 3D Video
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <button
-              type="button"
-              disabled={Boolean(busyLabel)}
-              onClick={() =>
-                runAsync('Animated GIF89a', async () => {
-                  await exportAnimatedGifFile(scene, setProgress);
-                  return 'Exported Animated GIF (.gif)';
-                })
-              }
-              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#EC4899] text-left transition-colors disabled:opacity-50"
-            >
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
-                <Film className="w-4 h-4 text-[#EC4899]" />
-                <span>Animated GIF (.gif)</span>
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Real binary LZW-encoded GIF89a looping animation — ready to share anywhere.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              disabled={Boolean(busyLabel)}
-              onClick={() =>
-                runAsync('PNG Sequence ZIP', async () => {
-                  await exportPngSequenceZip(scene, transparentBg, setProgress);
-                  return 'Exported PNG Sequence (.zip)';
-                })
-              }
-              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#10B981] text-left transition-colors disabled:opacity-50"
-            >
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
-                <FolderArchive className="w-4 h-4 text-[#10B981]" />
-                <span>PNG Image Sequence (.zip)</span>
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Every frame bundled into a real .zip archive for Premiere, After Effects, or Resolve.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              disabled={Boolean(busyLabel)}
-              onClick={() =>
-                runAsync('Sprite Sheet + Atlas ZIP', async () => {
-                  await exportSpriteSheetWithAtlasZip(scene, transparentBg);
-                  return 'Exported Sprite Sheet + JSON Atlas (.zip)';
-                })
-              }
-              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#F59E0B] text-left transition-colors disabled:opacity-50"
-            >
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
-                <LayoutGrid className="w-4 h-4 text-[#F59E0B]" />
-                <span>Sprite Sheet + JSON Atlas (.zip)</span>
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Game-ready spritesheet PNG + frame coordinate JSON atlas for Unity, Godot, or Phaser.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              disabled={Boolean(busyLabel)}
-              onClick={() => {
-                exportFrameSvgFile(scene, currentFrame);
-                onStatusMessage(`Exported scalable vector SVG (Frame ${currentFrame})`);
-              }}
-              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#06B6D4] text-left transition-colors disabled:opacity-50"
-            >
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
-                <FileCode2 className="w-4 h-4 text-[#06B6D4]" />
-                <span>Scalable Vector SVG (Frame {currentFrame})</span>
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Resolution-independent SVG paths with linked gradients &amp; deformers baked cleanly.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              disabled={Boolean(busyLabel)}
-              onClick={() => {
-                exportTransparentPngFrame(scene, currentFrame, transparentBg);
-                onStatusMessage(`Exported Frame ${currentFrame} PNG`);
-              }}
-              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#A855F7] text-left transition-colors disabled:opacity-50"
-            >
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
-                <ImageIcon className="w-4 h-4 text-[#A855F7]" />
-                <span>Current Frame PNG</span>
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                High-resolution still render of Frame {currentFrame} (opaque or transparent alpha).
-              </p>
-            </button>
-
-            <button
-              type="button"
-              disabled={Boolean(busyLabel)}
-              onClick={() => {
-                exportGameRigJson(scene);
-                onStatusMessage('Exported Game Bone & Deformer Rig JSON');
-              }}
-              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#EAB308] text-left transition-colors disabled:opacity-50"
-            >
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
-                <FileJson className="w-4 h-4 text-[#EAB308]" />
-                <span>Game Engine Rig (.json)</span>
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Exports Bone chains, parent-child rigs, Curve, Envelope, Mesh &amp; Puppet keyframes.
-              </p>
-            </button>
-
-            <button
-              type="button"
-              disabled={Boolean(busyLabel)}
-              onClick={() => {
-                exportSceneJson(scene);
-                onStatusMessage('Saved full .toonse project file');
-              }}
-              className="p-3 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] hover:border-[#60A5FA] text-left transition-colors disabled:opacity-50"
-            >
-              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] mb-1">
-                <Download className="w-4 h-4 text-[#60A5FA]" />
-                <span>ToonSe Project (.toonse)</span>
-              </div>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Complete editable project archive with all layers, palettes, rigs, and timeline exposures.
-              </p>
-            </button>
-          </div>
         </div>
       </div>
     </div>

@@ -302,10 +302,13 @@ export function computeVectorPaintFill(params: {
   const simplified = simplifyStrokePoints(stagePts, 1.8);
   const smoothed = smoothStrokePoints(simplified, 1, true);
 
+  const resolvedFillHex = paletteMap.get(fillColorId)?.color;
+
   return {
     id: `fill_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     kind: 'fill',
     colorId: fillColorId,
+    customColor: resolvedFillHex,
     points: smoothed,
     closed: true,
     size: 1,

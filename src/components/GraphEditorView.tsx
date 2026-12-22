@@ -16,14 +16,20 @@ interface GraphEditorViewProps {
 
 type ChannelKey = 'x' | 'y' | 'z' | 'rotation' | 'scaleX' | 'scaleY' | 'opacity';
 
-const CHANNELS: Array<{ key: ChannelKey; label: string; color: string; unit: string }> = [
-  { key: 'x', label: 'Pos X', color: '#EF4444', unit: 'px' },
-  { key: 'y', label: 'Pos Y', color: '#22C55E', unit: 'px' },
-  { key: 'z', label: 'Pos Z', color: '#06B6D4', unit: 'px' },
-  { key: 'rotation', label: 'Rot', color: '#F59E0B', unit: '°' },
-  { key: 'scaleX', label: 'Scale X', color: '#A855F7', unit: 'x' },
-  { key: 'scaleY', label: 'Scale Y', color: '#EC4899', unit: 'x' },
-  { key: 'opacity', label: 'Opacity', color: '#38BDF8', unit: '' },
+const CHANNELS: Array<{
+  key: ChannelKey;
+  label: string;
+  stroke: string;
+  dash?: string;
+  unit: string;
+}> = [
+  { key: 'x', label: 'Pos X', stroke: 'var(--text-primary)', unit: 'px' },
+  { key: 'y', label: 'Pos Y', stroke: 'var(--text-secondary)', dash: '6 3', unit: 'px' },
+  { key: 'z', label: 'Pos Z', stroke: 'var(--text-muted)', dash: '2 2', unit: 'px' },
+  { key: 'rotation', label: 'Rot', stroke: 'var(--text-primary)', dash: '10 3 2 3', unit: '°' },
+  { key: 'scaleX', label: 'Scale X', stroke: 'var(--text-secondary)', unit: 'x' },
+  { key: 'scaleY', label: 'Scale Y', stroke: 'var(--text-muted)', dash: '8 4', unit: 'x' },
+  { key: 'opacity', label: 'Opacity', stroke: 'var(--text-muted)', unit: '' },
 ];
 
 const EASING_PRESETS: Array<{ label: string; curve: EasingCurve }> = [
@@ -103,7 +109,7 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
       {/* Top Bar */}
       <div className="px-3 py-2 bg-[var(--bg-panel)] border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Activity className="w-4 h-4 text-[#F59E0B]" />
+          <Activity className="w-4 h-4 text-[var(--text-primary)]" />
           <span className="text-xs font-semibold text-[var(--text-primary)]">Function &amp; Motion Graph Editor</span>
           <div className="w-40">
             <StudioSelect
@@ -123,7 +129,7 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
               type="button"
               disabled={isLocked}
               onClick={() => onUpdateLayerEasing(p.curve)}
-              className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] hover:text-white transition-colors disabled:opacity-45"
+              className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--accent)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-primary)] hover:text-[var(--accent-fg)] transition-colors disabled:opacity-45"
             >
               {p.label}
             </button>
@@ -154,7 +160,17 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
                   : 'bg-[var(--bg-panel)] border-[var(--border-subtle)] text-[var(--text-muted)]'
               }`}
             >
-              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: ch.color }} />
+              <svg width="14" height="6" aria-hidden="true" className="shrink-0">
+                <line
+                  x1="0"
+                  y1="3"
+                  x2="14"
+                  y2="3"
+                  stroke={ch.stroke}
+                  strokeWidth="2"
+                  strokeDasharray={ch.dash}
+                />
+              </svg>
               <span>{ch.label}</span>
               {curEval && active && (
                 <span className="font-mono text-[10px] text-[var(--text-muted)]">
@@ -233,7 +249,13 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
             const pts = samples.map((s) => `${frameToX(s.frame).toFixed(1)},${valToY(s.transform[chKey] ?? 0).toFixed(1)}`).join(' ');
             return (
               <g key={chKey}>
-                <polyline fill="none" stroke={meta.color} strokeWidth="2.2" points={pts} />
+                <polyline
+                  fill="none"
+                  stroke={meta.stroke}
+                  strokeWidth="2"
+                  strokeDasharray={meta.dash}
+                  points={pts}
+                />
                 {activeLayer?.keyframes.map((kf) => {
                   const kx = frameToX(kf.frame);
                   const ky = valToY(kf.transform[chKey] ?? 0);
@@ -242,9 +264,9 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
                       key={`${chKey}_${kf.frame}`}
                       cx={kx}
                       cy={ky}
-                      r={kf.frame === currentFrame ? 5.5 : 4}
-                      fill={kf.frame === currentFrame ? '#FFFFFF' : meta.color}
-                      stroke="#18181B"
+                      r={kf.frame === currentFrame ? 5.5 : 3.8}
+                      fill={kf.frame === currentFrame ? 'var(--bg-surface)' : meta.stroke}
+                      stroke="var(--text-primary)"
                       strokeWidth="1.5"
                     />
                   );
@@ -258,7 +280,7 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
             y1={padT}
             x2={frameToX(currentFrame)}
             y2={H - padB}
-            stroke="#EF4444"
+            stroke="var(--text-primary)"
             strokeWidth="1.6"
           />
         </svg>
@@ -267,7 +289,7 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
       {/* Bottom Live Channel Sliders for Current Frame */}
       {curEval && (
         <div className="px-3 py-2 bg-[var(--bg-panel)] border-t border-[var(--border-subtle)] flex flex-wrap items-center gap-4 text-[11px]">
-          <div className="flex items-center gap-1.5 text-[#F59E0B] font-mono">
+          <div className="flex items-center gap-1.5 text-[var(--text-primary)] font-mono">
             <Diamond className="w-3.5 h-3.5" />
             <span>Frame {currentFrame}</span>
           </div>
@@ -278,7 +300,6 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
               min={-500}
               max={500}
               disabled={isLocked}
-              accentColor="#EF4444"
               onChange={(v) => onUpdateLayerTransform({ x: v })}
             />
           </div>
@@ -289,7 +310,6 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
               min={-400}
               max={400}
               disabled={isLocked}
-              accentColor="#22C55E"
               onChange={(v) => onUpdateLayerTransform({ y: v })}
             />
           </div>
@@ -300,7 +320,6 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
               min={-180}
               max={180}
               disabled={isLocked}
-              accentColor="#F59E0B"
               formatValue={(v) => `${v}°`}
               onChange={(v) => onUpdateLayerTransform({ rotation: v })}
             />
@@ -312,7 +331,6 @@ export const GraphEditorView: React.FC<GraphEditorViewProps> = ({
               min={0}
               max={100}
               disabled={isLocked}
-              accentColor="#38BDF8"
               formatValue={(v) => `${v}%`}
               onChange={(v) => onUpdateLayerTransform({ opacity: v / 100 })}
             />

@@ -56,10 +56,7 @@ export const XsheetView: React.FC<XsheetViewProps> = ({
                   }`}
                 >
                   <div className="flex items-center gap-1.5">
-                    <span
-                      className="w-2 h-2 rounded-xs shrink-0"
-                      style={{ backgroundColor: layer.colorTag }}
-                    />
+                    <span className="w-1.5 h-1.5 rounded-xs shrink-0 bg-[var(--text-muted)]" />
                     <span className="truncate font-sans font-semibold">{layer.name}</span>
                   </div>
                 </th>
@@ -75,7 +72,7 @@ export const XsheetView: React.FC<XsheetViewProps> = ({
                   key={frame}
                   className={`${
                     isCurrent
-                      ? 'bg-[#DC2626]/18'
+                      ? 'bg-[var(--accent)]/12'
                       : isBeat
                         ? 'bg-[var(--bg-surface)]'
                         : 'bg-[var(--bg-panel)]'
@@ -84,7 +81,7 @@ export const XsheetView: React.FC<XsheetViewProps> = ({
                   <td
                     onClick={() => onSetFrame(frame)}
                     className={`px-2 py-1.5 border-b border-r border-[var(--border-subtle)] text-center cursor-pointer ${
-                      isCurrent ? 'bg-[#DC2626] text-white font-bold' : 'text-[var(--text-muted)]'
+                      isCurrent ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-bold' : 'text-[var(--text-muted)]'
                     }`}
                   >
                     {frame}
@@ -126,7 +123,7 @@ export const XsheetView: React.FC<XsheetViewProps> = ({
                           {hasKf && (
                             <span
                               title="Keyframe"
-                              className="w-2 h-2 rounded-full bg-[#F59E0B] shrink-0"
+                              className="w-2 h-2 rounded-full bg-[var(--text-primary)] shrink-0"
                             />
                           )}
                         </div>

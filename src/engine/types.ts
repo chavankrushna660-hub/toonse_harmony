@@ -50,7 +50,9 @@ export type ToolId =
   | 'pivot'
   | 'mwpWarp'
   | 'studio360'
-  | 'shapeStar';
+  | 'shapeStar'
+  // === Distinct Parametric Arc Bend, Twist, Wave & Taper Deformer ===
+  | 'arcDeform';
 
 export type KnifeKeepSide = 'both' | 'left' | 'right';
 export type BooleanOpType = 'union' | 'subtract' | 'intersect' | 'exclude';
@@ -90,7 +92,8 @@ export type DeformerType =
   | 'curve'
   | 'envelope'
   | 'meshWarp'
-  | 'puppetWarp';
+  | 'puppetWarp'
+  | 'arcDeform';
 
 export type PaintBucketMode = 'paint' | 'paintUnpainted' | 'repaint' | 'unpaint';
 export type CloseGapLevel = 'none' | 'small' | 'medium' | 'large';
@@ -201,7 +204,7 @@ export interface Transform2D {
   z: number; // 3D Multiplane depth (-500 foreground .. +800 background)
   scaleX: number;
   scaleY: number;
-  scaleZ?: number; // 3D depth scale (0.1 .. 3.0)
+  scaleZ?: number; // 3D depth extrusion thickness (0 .. 30)
   rotation: number; // Z-roll degrees
   rotateX: number; // 3D Pitch degrees
   rotateY: number; // 3D Yaw degrees
@@ -262,6 +265,19 @@ export interface PuppetPin {
   stiffness: number; // 0.5 .. 3
 }
 
+export interface ArcDeformConfig {
+  enabled: boolean;
+  bendDeg: number; // -180 .. 180 circular arc bend
+  twistDeg: number; // -180 .. 180 polar swirl twist
+  waveAmp: number; // 0 .. 120 sinusoidal ripple amplitude
+  waveFreq: number; // 1 .. 8 wave cycles along spine
+  wavePhase: number; // -360 .. 360 wave phase shift degrees
+  taper: number; // -0.8 .. 0.8 linear width taper
+  bulge: number; // -0.8 .. 0.8 center bell bulge
+  axis: 'vertical' | 'horizontal';
+  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+}
+
 export interface Keyframe {
   frame: number;
   transform: Transform2D;
@@ -271,6 +287,7 @@ export interface Keyframe {
   envelopePoints?: Point2D[];
   meshVertices?: Point2D[];
   puppetPinOffsets?: Record<string, { dx: number; dy: number; rot?: number }>;
+  arcDeformPose?: ArcDeformConfig;
   shapeTween?: boolean; // Adobe Animate vector shape morphing to next drawing!
   perspectiveCorners?: [Point2D, Point2D, Point2D, Point2D]; // 4-corner projective warp pose
 }
@@ -336,6 +353,7 @@ export interface StudioLayer {
   envelopeDeformer?: EnvelopeDeformer | null;
   meshWarp?: MeshWarpGrid | null;
   puppetPins?: PuppetPin[];
+  arcDeform?: ArcDeformConfig | null;
   effect?: LayerEffectConfig;
   audioDataUrl?: string;
   audioName?: string;

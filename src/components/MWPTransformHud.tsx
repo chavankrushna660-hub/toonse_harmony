@@ -50,7 +50,7 @@ export const MWPTransformHud: React.FC<MWPTransformHudProps> = ({
       className="absolute top-12 left-3 z-30 w-[264px] bg-[var(--bg-panel)]/95 border border-[var(--border-strong)] rounded-xl shadow-2xl p-3 text-xs text-[var(--text-primary)] space-y-2.5 select-none"
     >
       <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2">
-        <span className="font-semibold text-[#F59E0B]">
+        <span className="font-semibold text-[var(--text-primary)]">
           Mesh Warp HUD ({pointCount} {pointCount === 1 ? 'pt' : 'pts'})
         </span>
         <button
@@ -72,7 +72,7 @@ export const MWPTransformHud: React.FC<MWPTransformHudProps> = ({
             onClick={() => onPropertyChange(p)}
             className={`h-7 px-2 rounded capitalize font-medium text-[11px] border transition-colors ${
               property === p
-                ? 'bg-[#F59E0B] border-[#F59E0B] text-[#111318] font-semibold'
+                ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                 : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
@@ -90,7 +90,7 @@ export const MWPTransformHud: React.FC<MWPTransformHudProps> = ({
             onClick={() => onAxisChange(ax)}
             className={`h-6 rounded uppercase font-semibold text-[10px] border transition-colors ${
               axis === ax
-                ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                 : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
             }`}
           >
@@ -107,7 +107,6 @@ export const MWPTransformHud: React.FC<MWPTransformHudProps> = ({
           min={0}
           max={100}
           step={1}
-          accentColor="#F59E0B"
           value={incrementValue}
           formatValue={(v) => `+${Math.round(v)}`}
           onChange={onIncrementChange}
@@ -119,7 +118,6 @@ export const MWPTransformHud: React.FC<MWPTransformHudProps> = ({
           min={0}
           max={100}
           step={1}
-          accentColor="#0EA5E9"
           value={decrementValue}
           formatValue={(v) => `-${Math.round(v)}`}
           onChange={onDecrementChange}
@@ -142,7 +140,7 @@ export const MWPTransformHud: React.FC<MWPTransformHudProps> = ({
           type="button"
           data-testid="mwp-apply-btn"
           onClick={onApplyAndCommit}
-          className="flex-1 h-7 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold text-[11px]"
+          className="flex-1 h-7 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] font-semibold text-[11px]"
         >
           Bake Warp
         </button>
@@ -151,7 +149,7 @@ export const MWPTransformHud: React.FC<MWPTransformHudProps> = ({
           onClick={onToggleDeleteMode}
           className={`h-7 px-2 rounded text-[10px] font-medium border ${
             isDeleteMode
-              ? 'bg-[#DC2626] border-[#EF4444] text-white'
+              ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
               : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
           }`}
         >
@@ -171,7 +169,7 @@ export const MWPTransformHud: React.FC<MWPTransformHudProps> = ({
           onClick={onClearAllPoints}
           aria-label="Clear Mesh Warp Points"
           title="Clear all points"
-          className="h-7 w-7 rounded bg-[var(--bg-surface)] hover:bg-[#DC2626]/20 border border-[var(--border-subtle)] flex items-center justify-center text-[#F87171]"
+          className="h-7 w-7 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
         >
           <Trash2 className="w-3.5 h-3.5" />
         </button>

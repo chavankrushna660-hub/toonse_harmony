@@ -146,10 +146,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   };
 
   const getLayerIcon = (layer: StudioLayer) => {
-    if (layer.type === 'peg') return <GitBranch className="w-3.5 h-3.5 text-[#22C55E] shrink-0" />;
-    if (layer.type === 'camera') return <Camera className="w-3.5 h-3.5 text-[#06B6D4] shrink-0" />;
-    if (layer.type === 'audio') return <Music className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />;
-    return <Layers className="w-3.5 h-3.5 text-[#3B82F6] shrink-0" />;
+    if (layer.type === 'peg') return <GitBranch className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
+    if (layer.type === 'camera') return <Camera className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
+    if (layer.type === 'audio') return <Music className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
+    return <Layers className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />;
   };
 
   return (
@@ -170,7 +170,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             title="Add Drawing Layer"
             className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap"
           >
-            <Plus className="w-3.5 h-3.5 text-[#3B82F6]" />
+            <Plus className="w-3.5 h-3.5 text-[var(--text-primary)]" />
             <span>Draw</span>
           </button>
           <button
@@ -180,7 +180,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             title="Add Peg Parent (Ctrl+P)"
             className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap"
           >
-            <GitBranch className="w-3.5 h-3.5 text-[#22C55E]" />
+            <GitBranch className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
             <span>Peg</span>
           </button>
           <button
@@ -190,7 +190,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             title="Import Audio Track"
             className="h-7 px-2 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[11px] font-medium flex items-center gap-1 whitespace-nowrap"
           >
-            <Music className="w-3.5 h-3.5 text-[#F59E0B]" />
+            <Music className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
             <span className="hidden sm:inline">Audio</span>
           </button>
           <input
@@ -215,13 +215,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               title="Auto-Record Keyframe Mode: automatically records animated keyframes on every move/pose"
               className={`h-7 px-2 rounded text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap border transition-colors ${
                 autoRecordMode
-                  ? 'bg-[#DC2626] border-[#EF4444] text-white'
+                  ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                   : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <span
                 className={`w-2 h-2 rounded-full ${
-                  autoRecordMode ? 'bg-white animate-pulse' : 'bg-[#EF4444]/60'
+                  autoRecordMode
+                    ? 'bg-[var(--accent-fg)] animate-pulse'
+                    : 'border border-[var(--text-muted)]'
                 }`}
               />
               <span>Auto-Rec</span>
@@ -233,7 +235,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             onClick={onInsertKeyframe}
             aria-label="Insert Keyframe"
             title="Record / Add Keyframe on Current Frame (F6)"
-            className="h-7 px-2 rounded hover:bg-[var(--bg-hover)] text-[#F59E0B] text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+            className="h-7 px-2 rounded hover:bg-[var(--bg-hover)] text-[var(--text-primary)] text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
           >
             <Diamond className="w-3.5 h-3.5" />
             <span>+KF</span>
@@ -244,7 +246,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               data-testid="timeline-kf-step-btn"
               onClick={onRecordKeyframeAndStep}
               title="Record Keyframe and advance +6 frames for next animation pose"
-              className="h-7 px-1.5 rounded bg-[#B45309]/25 hover:bg-[#D97706]/35 border border-[#F59E0B]/40 text-[#F59E0B] text-[10px] font-semibold whitespace-nowrap"
+              className="h-7 px-1.5 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[10px] font-semibold whitespace-nowrap"
             >
               KF+6f
             </button>
@@ -263,7 +265,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             onClick={onToggleShapeTween}
             aria-label="Toggle Shape Morph Tween"
             title="Shape Morph Tween between drawings"
-            className="h-7 px-1.5 rounded hover:bg-[var(--bg-hover)] text-[#10B981] text-[11px] font-medium whitespace-nowrap"
+            className="h-7 px-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[11px] font-medium whitespace-nowrap"
           >
             Shape
           </button>
@@ -321,7 +323,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             onClick={onTogglePlay}
             aria-label={isPlaying ? 'Pause' : 'Play'}
             className={`w-8 h-7 rounded flex items-center justify-center transition-colors ${
-              isPlaying ? 'bg-[#DC2626] text-white' : 'bg-[var(--accent)] text-white hover:bg-[var(--accent-hover)]'
+              isPlaying
+                ? 'bg-[var(--accent)] text-[var(--accent-fg)] ring-1 ring-[var(--border-strong)]'
+                : 'bg-[var(--accent)] text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]'
             }`}
           >
             {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -384,12 +388,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             aria-pressed={onionSkin.enabled}
             className={`h-7 px-2 rounded text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap transition-colors ${
               onionSkin.enabled
-                ? 'bg-[#DC2626]/18 border border-[#DC2626]/60 text-[#DC2626] dark:text-[#FCA5A5]'
+                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                 : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <span className="inline-block w-2 h-2 rounded-full bg-[#DC2626]" />
-            <span className="inline-block w-2 h-2 rounded-full bg-[#22C55E] -ml-1" />
+            <span className="inline-block w-2 h-2 rounded-full border border-current opacity-60" />
+            <span className="inline-block w-2 h-2 rounded-full bg-current -ml-1.5" />
             <span>Onion</span>
           </button>
 
@@ -407,7 +411,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               title="Shift and Trace Onion Skin Offset"
               className={`h-7 px-2 rounded text-[11px] whitespace-nowrap transition-colors ${
                 onionSkin.shiftAndTraceEnabled
-                  ? 'bg-[#F59E0B] text-black font-semibold'
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                   : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -476,7 +480,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         commitRename(layer.id);
                       }}
                       aria-label="Save layer name"
-                      className="w-5 h-5 rounded bg-[var(--accent)] text-white flex items-center justify-center shrink-0"
+                      className="w-5 h-5 rounded bg-[var(--accent)] text-[var(--accent-fg)] flex items-center justify-center shrink-0"
                     >
                       <Check className="w-3 h-3" />
                     </button>
@@ -490,8 +494,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     }`}
                   >
                     <span
-                      className="w-1.5 h-4 rounded-xs shrink-0"
-                      style={{ backgroundColor: layer.colorTag }}
+                      className={`w-1 h-4 rounded-xs shrink-0 ${
+                        isSelected ? 'bg-[var(--text-primary)]' : 'bg-[var(--border-strong)]'
+                      }`}
                     />
                     {getLayerIcon(layer)}
                     <span
@@ -504,7 +509,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       {layer.name}
                     </span>
                     {layer.in3DSpace && (
-                      <span className="px-1 py-0.2 rounded bg-cyan-500/20 border border-cyan-400/40 text-[9px] font-mono font-semibold text-cyan-400 shrink-0">
+                      <span className="px-1 py-0.2 rounded bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[9px] font-mono font-semibold text-[var(--text-primary)] shrink-0">
                         3D
                       </span>
                     )}
@@ -545,7 +550,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     aria-label={`${layer.locked ? 'Unlock' : 'Lock'} ${layer.name}`}
                     title={layer.locked ? 'Unlock Layer' : 'Lock Layer (Prevents Selection & Editing)'}
                     className={`w-6 h-6 rounded flex items-center justify-center ${
-                      layer.locked ? 'text-[#F59E0B] bg-[#F59E0B]/15' : 'text-[var(--text-muted)]'
+                      layer.locked
+                        ? 'text-[var(--accent-fg)] bg-[var(--accent)]'
+                        : 'text-[var(--text-muted)]'
                     } hover:bg-[var(--bg-hover)]`}
                   >
                     {layer.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
@@ -558,7 +565,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       title="Solo Layer"
                       className={`w-5 h-6 rounded text-[10px] font-bold flex items-center justify-center ${
                         layer.solo
-                          ? 'bg-[#EAB308] text-black'
+                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                           : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                       }`}
                     >
@@ -570,7 +577,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       type="button"
                       onClick={() => onDeleteLayer(layer.id)}
                       aria-label={`Delete ${layer.name}`}
-                      className="w-5 h-6 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[#EF4444] hover:bg-[var(--bg-hover)]"
+                      className="w-5 h-6 rounded flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -608,7 +615,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     style={{ width: `${CELL_W}px` }}
                     className={`h-full shrink-0 border-r border-[var(--border-subtle)] text-[10px] font-mono tabular-nums flex items-center justify-center transition-colors ${
                       isCur
-                        ? 'bg-[#DC2626] text-white font-semibold'
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                         : isMajor
                           ? 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                           : 'text-[var(--text-muted)] hover:bg-[var(--bg-hover)]'
@@ -621,10 +628,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               {rightSpacerW > 0 && <div style={{ width: `${rightSpacerW}px` }} className="shrink-0" />}
             </div>
 
-            {/* Playhead vertical red indicator line */}
+            {/* Playhead vertical indicator line */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-6 bottom-0 w-0.5 bg-[#DC2626]/80 z-10"
+              className="pointer-events-none absolute top-6 bottom-0 w-0.5 bg-[var(--text-primary)]/75 z-10"
               style={{ left: `${(currentFrame - 1) * CELL_W + CELL_W * 0.5}px` }}
             />
 
@@ -642,11 +649,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   }`}
                 >
                   {layer.type === 'audio' && layer.audioPeaks && layer.audioPeaks.length > 0 && (
-                    <div className="pointer-events-none absolute inset-0 flex items-center gap-[1px] px-1 opacity-75">
+                    <div className="pointer-events-none absolute inset-0 flex items-center gap-[1px] px-1 opacity-70">
                       {layer.audioPeaks.map((amp, i) => (
                         <div
                           key={i}
-                          className="bg-[#F59E0B] w-1 rounded-xs"
+                          className="bg-[var(--text-secondary)] w-1 rounded-xs"
                           style={{ height: `${Math.max(12, Math.round(amp * 88))}%` }}
                         />
                       ))}
@@ -705,8 +712,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         {inMotionTween && (
                           <span
                             aria-hidden="true"
-                            className={`absolute inset-x-0 top-1/2 -translate-y-1/2 h-[2px] ${
-                              inShapeTween ? 'bg-[#10B981]/85' : 'bg-[#E5A00D]/70'
+                            className={`absolute inset-x-0 top-1/2 -translate-y-1/2 ${
+                              inShapeTween
+                                ? 'h-0 border-t-2 border-dashed border-[var(--text-primary)]/70'
+                                : 'h-[2px] bg-[var(--text-secondary)]/65'
                             }`}
                           />
                         )}
@@ -718,10 +727,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                 ? 'Stop-Motion Keyframe'
                                 : `Motion Keyframe (${kf.easing.type})`
                             }
-                            className={`w-2.5 h-2.5 rounded-full z-10 border ${
+                            className={`w-2.5 h-2.5 z-10 border ${
                               kf.easing.type === 'step'
-                                ? 'bg-[#EF4444] border-[#FCA5A5]'
-                                : 'bg-[#F59E0B] border-[#FEF08A]'
+                                ? 'rounded-xs bg-[var(--bg-surface)] border-[var(--text-primary)] border-2'
+                                : 'rounded-full bg-[var(--text-primary)] border-[var(--bg-surface)]'
                             }`}
                           />
                         )}

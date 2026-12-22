@@ -261,6 +261,7 @@ export function renderVectorStroke(
   if (!rawPoints || rawPoints.length === 0) return;
 
   const pot = paletteMap.get(stroke.colorId);
+  const effectiveTint = options?.tintOverride ?? stroke.customColor;
   const alphaMult = (options?.opacityMultiplier ?? 1) * stroke.opacity;
 
   // Gap closers only render when Harmony 'Show Strokes (K)' is enabled
@@ -301,7 +302,7 @@ export function renderVectorStroke(
   if (stroke.kind === 'text') {
     const anchor = rawPoints[0];
     if (Number.isFinite(anchor.x) && Number.isFinite(anchor.y)) {
-      ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
+      ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, effectiveTint);
       ctx.font = `${stroke.fontWeight ?? 600} ${stroke.size}px "${stroke.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
       ctx.textBaseline = 'middle';
       ctx.fillText(stroke.text || 'ToonSe', anchor.x, anchor.y);
@@ -322,7 +323,7 @@ export function renderVectorStroke(
         return { path: p2d, mode: 'fill' };
       });
       if (cached.path) {
-        ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
+        ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, effectiveTint);
         ctx.fill(cached.path);
         ctx.restore();
         return;
@@ -330,7 +331,7 @@ export function renderVectorStroke(
     }
     const pts = expandStrokePoints(rawPoints);
     if (pts.length >= 3) {
-      ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
+      ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, effectiveTint);
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
@@ -355,10 +356,10 @@ export function renderVectorStroke(
       if (cached.path) {
         if (stroke.fillColorId && stroke.closed && rawPoints.length >= 3) {
           const fillPot = paletteMap.get(stroke.fillColorId);
-          ctx.fillStyle = resolvePotStyle(ctx, fillPot, bounds, options?.tintOverride);
+          ctx.fillStyle = resolvePotStyle(ctx, fillPot, bounds, effectiveTint);
           ctx.fill(cached.path);
         }
-        ctx.strokeStyle = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
+        ctx.strokeStyle = resolvePotStyle(ctx, pot, bounds, effectiveTint);
         ctx.lineWidth = stroke.size;
         ctx.lineCap = stroke.lineCap ?? 'round';
         ctx.lineJoin = stroke.lineJoin ?? 'round';
@@ -370,14 +371,14 @@ export function renderVectorStroke(
     const pts = expandStrokePoints(rawPoints);
     if (stroke.fillColorId && stroke.closed && pts.length >= 3) {
       const fillPot = paletteMap.get(stroke.fillColorId);
-      ctx.fillStyle = resolvePotStyle(ctx, fillPot, bounds, options?.tintOverride);
+      ctx.fillStyle = resolvePotStyle(ctx, fillPot, bounds, effectiveTint);
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.closePath();
       ctx.fill();
     }
-    ctx.strokeStyle = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
+    ctx.strokeStyle = resolvePotStyle(ctx, pot, bounds, effectiveTint);
     ctx.lineWidth = stroke.size;
     ctx.lineCap = stroke.lineCap ?? 'round';
     ctx.lineJoin = stroke.lineJoin ?? 'round';
@@ -394,7 +395,7 @@ export function renderVectorStroke(
 
   if (stroke.kind === 'pencil') {
     // Authentic Harmony Centerline Pencil: variable thickness segments along the editable spine
-    const style = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
+    const style = resolvePotStyle(ctx, pot, bounds, effectiveTint);
     ctx.strokeStyle = style;
     ctx.fillStyle = style;
     ctx.lineCap = stroke.lineCap ?? 'round';
@@ -435,7 +436,7 @@ export function renderVectorStroke(
     stroke.texture === 'softRound';
 
   if (isTextured) {
-    const baseHex = options?.tintOverride ?? pot?.color ?? '#18181B';
+    const baseHex = effectiveTint ?? pot?.color ?? '#18181B';
     const baseAlpha = pot?.alpha ?? 1;
     renderTexturedBrushDabs(ctx, pts, stroke, baseHex, baseAlpha);
   } else if (!isOverridden) {
@@ -455,7 +456,7 @@ export function renderVectorStroke(
       return { path: p2d, mode: 'fill' };
     });
     if (cached.path) {
-      ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
+      ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, effectiveTint);
       ctx.fill(cached.path);
     }
   } else {
@@ -466,7 +467,7 @@ export function renderVectorStroke(
       stroke.texture === 'calligraphy' ? (stroke.calligraphyAngle ?? 35) : undefined
     );
     if (outline.length >= 3) {
-      ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, options?.tintOverride);
+      ctx.fillStyle = resolvePotStyle(ctx, pot, bounds, effectiveTint);
       ctx.beginPath();
       ctx.moveTo(outline[0].x, outline[0].y);
       for (let i = 1; i < outline.length; i++) ctx.lineTo(outline[i].x, outline[i].y);

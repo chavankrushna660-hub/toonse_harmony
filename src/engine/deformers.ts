@@ -6,6 +6,12 @@ import {
   solveBoneChain,
 } from './math';
 import {
+  deformPointWithArcDeform,
+  hasActiveArcDeform,
+  lerpArcDeform,
+} from './arcDeform';
+import {
+  ArcDeformConfig,
   BoneNode,
   CurveDeformerNode,
   CurveDeformerPose,
@@ -449,6 +455,7 @@ export interface EvaluatedDeformerState {
   meshPosed: Point2D[] | null;
   puppetPins: PuppetPin[];
   puppetOffsets: Record<string, { dx: number; dy: number; rot?: number }>;
+  arcDeform: ArcDeformConfig | null;
 }
 
 export function interpolateDeformerKeyframes(
@@ -586,6 +593,18 @@ export function interpolateDeformerKeyframes(
     }
   }
 
+  // Distinct Parametric Arc Bend, Twist, Wave, Taper & Bulge Deformer
+  let arcDeform: ArcDeformConfig | null = null;
+  if (layer.arcDeform) {
+    const a1 = k1?.arcDeformPose ?? layer.arcDeform;
+    const a2 = k2?.arcDeformPose ?? a1;
+    arcDeform = lerpArcDeform(a1, a2, t);
+  } else if (k1?.arcDeformPose || k2?.arcDeformPose) {
+    const a1 = k1?.arcDeformPose ?? k2!.arcDeformPose!;
+    const a2 = k2?.arcDeformPose ?? a1;
+    arcDeform = lerpArcDeform(a1, a2, t);
+  }
+
   return {
     posedBones,
     boneAngles: effBoneAngles,
@@ -601,6 +620,7 @@ export function interpolateDeformerKeyframes(
     meshPosed,
     puppetPins,
     puppetOffsets,
+    arcDeform,
   };
 }
 
@@ -624,6 +644,9 @@ export function applyAllDeformersToPoint(
   if (state.puppetPins.length > 0) {
     cur = deformPointWithPuppetMLS(cur, state.puppetPins, state.puppetOffsets);
   }
+  if (state.arcDeform && hasActiveArcDeform(state.arcDeform)) {
+    cur = deformPointWithArcDeform(cur, state.arcDeform);
+  }
   return cur;
 }
 
@@ -636,7 +659,8 @@ export function applyAllDeformersToStrokePoints(
     state.curvePosedTable !== null ||
     state.envelopePosed !== null ||
     state.meshPosed !== null ||
-    state.puppetPins.length > 0;
+    state.puppetPins.length > 0 ||
+    hasActiveArcDeform(state.arcDeform);
   if (!hasAny) return points;
 
   return points.map((pt) => {

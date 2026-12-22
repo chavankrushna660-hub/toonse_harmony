@@ -112,7 +112,7 @@ export function transformToMat4(t: Transform2D, sceneW: number, sceneH: number):
   const rotX = mat4RotateX(t.rotateX || 0);
   const rotZ = mat4RotateZ(t.rotation || 0);
   const skew = mat4SkewX(t.skewX || 0);
-  const scale = mat4Scale(t.scaleX, t.scaleY, t.scaleZ ?? 1);
+  const scale = mat4Scale(t.scaleX, t.scaleY, 1);
   const back = mat4Translate(-px, -py, 0);
 
   return mat4Multiply(

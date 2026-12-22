@@ -32,7 +32,16 @@ import { applyMat4ToPoint3D, transformToMat4 } from '../engine/projection3d';
 import { getCachedImage } from '../engine/rasterEngine';
 import { selectSupportedVideoMimeType, triggerDownload } from '../engine/storage';
 import {
+  createArcDeformFromBounds,
+  DEFAULT_ARC_DEFORM,
+} from '../engine/arcDeform';
+import {
+  clampScaleZ,
+  pointInProjectedQuad,
+} from '../engine/selectionCohesion';
+import {
   AnimationScene,
+  ArcDeformConfig,
   ArtSubLayerId,
   BooleanOpType,
   BoneNode,
@@ -70,7 +79,8 @@ export type Stage3DToolId =
   | 'curve'
   | 'envelope'
   | 'mesh'
-  | 'puppet';
+  | 'puppet'
+  | 'arcDeform';
 
 export type Stage3DWorldStyle = 'white' | 'darkWired';
 
@@ -96,6 +106,7 @@ interface Stage3DViewProps {
       envelopePoints?: Point2D[];
       meshVertices?: Point2D[];
       puppetPinOffsets?: Record<string, { dx: number; dy: number; rot?: number }>;
+      arcDeformPose?: ArcDeformConfig;
     }
   ) => void;
   onRecord3DKeyframe: (layerId: string) => void;
@@ -127,6 +138,7 @@ const TOOL_BUTTONS: Array<{ id: Stage3DToolId; label: string }> = [
   { id: 'envelope', label: 'Envelope' },
   { id: 'mesh', label: 'Mesh' },
   { id: 'puppet', label: 'Puppet' },
+  { id: 'arcDeform', label: 'Bend/Wave' },
 ];
 
 const SUB_KEYS: ArtSubLayerId[] = ['underlay', 'colour', 'line', 'overlay'];
@@ -177,77 +189,84 @@ export function render3DStageFrameToContext(
   const projectView = (p: Point3D) => projectPoint3DOrbit(p, cam);
   const camDist = cam.camDist ?? 1450;
   const worldStyle: Stage3DWorldStyle = options?.worldStyle ?? 'white';
+  const isExport = Boolean(options?.forExport);
 
   if (worldStyle === 'darkWired') {
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#13151B');
-    grad.addColorStop(1, '#1C1F28');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
+    if (isExport) {
+      // Strictly clean solid background during recording: zero wires, grid, axes, or labels!
+      ctx.fillStyle = '#141416';
+      ctx.fillRect(0, 0, w, h);
+    } else {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, '#13151B');
+      grad.addColorStop(1, '#1C1F28');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
 
-    // Projected 3D floor wire grid
-    const floorY = scene.height * 0.85;
-    const originX = scene.width * 0.5;
-    const gridHalf = 700;
-    const gridStep = 140;
-    const minDepth = -camDist + 80;
+      // Projected 3D floor wire grid (live viewport ONLY — strictly excluded from export/recording)
+      const floorY = scene.height * 0.85;
+      const originX = scene.width * 0.5;
+      const gridHalf = 700;
+      const gridStep = 140;
+      const minDepth = -camDist + 80;
 
-    ctx.save();
-    for (let gx = -gridHalf; gx <= gridHalf; gx += gridStep) {
-      const a = projectView({ x: originX + gx, y: floorY, z: -gridHalf });
-      const b = projectView({ x: originX + gx, y: floorY, z: gridHalf });
-      if (a.depth <= minDepth || b.depth <= minDepth) continue;
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.strokeStyle = gx === 0 ? 'rgba(148, 163, 184, 0.48)' : 'rgba(148, 163, 184, 0.22)';
-      ctx.lineWidth = gx === 0 ? 1.5 : 1;
-      ctx.stroke();
-    }
-    for (let gz = -gridHalf; gz <= gridHalf; gz += gridStep) {
-      const a = projectView({ x: originX - gridHalf, y: floorY, z: gz });
-      const b = projectView({ x: originX + gridHalf, y: floorY, z: gz });
-      if (a.depth <= minDepth || b.depth <= minDepth) continue;
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
-      ctx.lineTo(b.x, b.y);
-      ctx.strokeStyle = gz === 0 ? 'rgba(148, 163, 184, 0.48)' : 'rgba(148, 163, 184, 0.22)';
-      ctx.lineWidth = gz === 0 ? 1.5 : 1;
-      ctx.stroke();
-    }
-
-    // World Origin X / Y / Z direction axis indicators
-    const originP = projectView({ x: originX, y: floorY, z: 0 });
-    if (originP.depth > minDepth) {
-      const axisLen = 190;
-      const axes: Array<{ to: Point3D; color: string; label: string }> = [
-        { to: { x: originX + axisLen, y: floorY, z: 0 }, color: '#EF4444', label: 'X' },
-        { to: { x: originX, y: floorY - axisLen, z: 0 }, color: '#22C55E', label: 'Y' },
-        { to: { x: originX, y: floorY, z: axisLen }, color: '#38BDF8', label: 'Z' },
-      ];
-      ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
-      for (const ax of axes) {
-        const endP = projectView(ax.to);
-        if (endP.depth <= minDepth) continue;
+      ctx.save();
+      for (let gx = -gridHalf; gx <= gridHalf; gx += gridStep) {
+        const a = projectView({ x: originX + gx, y: floorY, z: -gridHalf });
+        const b = projectView({ x: originX + gx, y: floorY, z: gridHalf });
+        if (a.depth <= minDepth || b.depth <= minDepth) continue;
         ctx.beginPath();
-        ctx.moveTo(originP.x, originP.y);
-        ctx.lineTo(endP.x, endP.y);
-        ctx.strokeStyle = ax.color;
-        ctx.lineWidth = 2.2;
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = gx === 0 ? 'rgba(148, 163, 184, 0.48)' : 'rgba(148, 163, 184, 0.22)';
+        ctx.lineWidth = gx === 0 ? 1.5 : 1;
         ctx.stroke();
-
-        ctx.fillStyle = ax.color;
-        ctx.beginPath();
-        ctx.arc(endP.x, endP.y, 3.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillText(ax.label, endP.x + 6, endP.y + 4);
       }
-      ctx.fillStyle = '#F8FAFC';
-      ctx.beginPath();
-      ctx.arc(originP.x, originP.y, 3.5, 0, Math.PI * 2);
-      ctx.fill();
+      for (let gz = -gridHalf; gz <= gridHalf; gz += gridStep) {
+        const a = projectView({ x: originX - gridHalf, y: floorY, z: gz });
+        const b = projectView({ x: originX + gridHalf, y: floorY, z: gz });
+        if (a.depth <= minDepth || b.depth <= minDepth) continue;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.strokeStyle = gz === 0 ? 'rgba(148, 163, 184, 0.48)' : 'rgba(148, 163, 184, 0.22)';
+        ctx.lineWidth = gz === 0 ? 1.5 : 1;
+        ctx.stroke();
+      }
+
+      // World Origin X / Y / Z direction axis indicators (live viewport ONLY)
+      const originP = projectView({ x: originX, y: floorY, z: 0 });
+      if (originP.depth > minDepth) {
+        const axisLen = 190;
+        const axes: Array<{ to: Point3D; color: string; label: string }> = [
+          { to: { x: originX + axisLen, y: floorY, z: 0 }, color: '#F4F4F5', label: 'X' },
+          { to: { x: originX, y: floorY - axisLen, z: 0 }, color: '#A1A1AA', label: 'Y' },
+          { to: { x: originX, y: floorY, z: axisLen }, color: '#71717A', label: 'Z' },
+        ];
+        ctx.font = 'bold 12px ui-monospace, SFMono-Regular, Menlo, monospace';
+        for (const ax of axes) {
+          const endP = projectView(ax.to);
+          if (endP.depth <= minDepth) continue;
+          ctx.beginPath();
+          ctx.moveTo(originP.x, originP.y);
+          ctx.lineTo(endP.x, endP.y);
+          ctx.strokeStyle = ax.color;
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+
+          ctx.fillStyle = ax.color;
+          ctx.beginPath();
+          ctx.arc(endP.x, endP.y, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillText(ax.label, endP.x + 6, endP.y + 4);
+        }
+        ctx.fillStyle = '#F8FAFC';
+        ctx.beginPath();
+        ctx.arc(originP.x, originP.y, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
-    ctx.restore();
   } else {
     // 100% Pure White 3D World (matches 2D canvas paper — clean for both live work and video recording)
     ctx.fillStyle = '#FFFFFF';
@@ -328,63 +347,113 @@ export function render3DStageFrameToContext(
     const { layer, mat4, deformState, strokes, projCorners } = item;
     const isSelected = !options?.forExport && options?.selectedLayerId === layer.id;
 
+    const scaleZVal = clampScaleZ(item.evalW.localTransform.scaleZ);
+    // Z-axis relief extrusion: 0 = flat 2D card, 1..30 = genuine stacked 3D depth behind the exact-color front face
+    const depthPx = scaleZVal * 2.6;
+    const extrudeSteps = depthPx >= 1.5 ? Math.min(12, Math.max(1, Math.round(scaleZVal * 0.42))) : 0;
+
+    const shadeHex = (hex: string, factor: number): string => {
+      const clean = hex.replace('#', '').trim();
+      const full =
+        clean.length === 3
+          ? clean.split('').map((ch) => ch + ch).join('')
+          : clean.padEnd(6, '0');
+      const num = parseInt(full.slice(0, 6), 16);
+      if (Number.isNaN(num)) return hex;
+      const r = Math.max(0, Math.min(255, Math.round(((num >> 16) & 255) * factor)));
+      const g = Math.max(0, Math.min(255, Math.round(((num >> 8) & 255) * factor)));
+      const b = Math.max(0, Math.min(255, Math.round((num & 255) * factor)));
+      return `rgb(${r},${g},${b})`;
+    };
+
     if (layer.type === 'image' && layer.imageDataUrl) {
       const img = getCachedImage(layer.imageDataUrl);
       if (img) {
-        const p0 = projCorners[0];
-        const p1 = projCorners[1];
-        const p3 = projCorners[3];
-        ctx.save();
-        ctx.transform(
-          (p1.x - p0.x) / (layer.imageWidth || scene.width),
-          (p1.y - p0.y) / (layer.imageWidth || scene.width),
-          (p3.x - p0.x) / (layer.imageHeight || scene.height),
-          (p3.y - p0.y) / (layer.imageHeight || scene.height),
-          p0.x,
-          p0.y
-        );
-        ctx.drawImage(
-          img,
-          0,
-          0,
-          layer.imageWidth || scene.width,
-          layer.imageHeight || scene.height
-        );
-        ctx.restore();
+        const iw = layer.imageWidth || scene.width;
+        const ih = layer.imageHeight || scene.height;
+        const drawImageAtZ = (zOffset: number, alpha: number) => {
+          const c3 = [
+            { x: item.bounds.minX - 10, y: item.bounds.minY - 10, z: zOffset },
+            { x: item.bounds.maxX + 10, y: item.bounds.minY - 10, z: zOffset },
+            { x: item.bounds.maxX + 10, y: item.bounds.maxY + 10, z: zOffset },
+            { x: item.bounds.minX - 10, y: item.bounds.maxY + 10, z: zOffset },
+          ];
+          const pc = c3.map((c) => projectView(applyMat4ToPoint3D(mat4, c)));
+          const p0 = pc[0];
+          const p1 = pc[1];
+          const p3 = pc[3];
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.transform(
+            (p1.x - p0.x) / iw,
+            (p1.y - p0.y) / iw,
+            (p3.x - p0.x) / ih,
+            (p3.y - p0.y) / ih,
+            p0.x,
+            p0.y
+          );
+          ctx.drawImage(img, 0, 0, iw, ih);
+          ctx.restore();
+        };
+        for (let s = extrudeSteps; s >= 1; s--) {
+          drawImageAtZ(-(depthPx * s) / extrudeSteps, 0.25 + 0.45 * (1 - s / (extrudeSteps + 1)));
+        }
+        drawImageAtZ(0, Math.max(0.05, Math.min(1, item.evalW.localTransform.opacity)));
       }
     } else {
-      for (const stroke of strokes) {
-        if (stroke.points.length === 0) continue;
-        const deformedPts = applyAllDeformersToStrokePoints(stroke.points, deformState);
-        const projPts = deformedPts.map((pt) =>
-          projectView(applyMat4ToPoint3D(mat4, { x: pt.x, y: pt.y, z: 0 }))
-        );
-        const avgScale =
-          projPts.reduce((acc, p) => acc + p.scale, 0) / Math.max(1, projPts.length);
+      const deformedList = strokes
+        .filter((st) => st.points.length > 0)
+        .map((st) => ({
+          stroke: st,
+          deformedPts: applyAllDeformersToStrokePoints(st.points, deformState),
+          strokeHex: resolveStrokeColor(st),
+          fillHex: resolveFillColor(st),
+        }));
 
-        ctx.save();
-        ctx.globalAlpha = Math.max(0.05, Math.min(1, stroke.opacity * item.evalW.localTransform.opacity));
-        ctx.beginPath();
-        ctx.moveTo(projPts[0].x, projPts[0].y);
-        for (let i = 1; i < projPts.length; i++) {
-          ctx.lineTo(projPts[i].x, projPts[i].y);
-        }
-        if (stroke.closed || stroke.kind === 'fill') ctx.closePath();
+      const renderStrokeSlice = (zOffset: number, shadeFactor: number) => {
+        for (const entry of deformedList) {
+          const { stroke, deformedPts, strokeHex, fillHex } = entry;
+          const projPts = deformedPts.map((pt) =>
+            projectView(applyMat4ToPoint3D(mat4, { x: pt.x, y: pt.y, z: zOffset }))
+          );
+          const avgScale =
+            projPts.reduce((acc, p) => acc + p.scale, 0) / Math.max(1, projPts.length);
 
-        const fillCol = resolveFillColor(stroke);
-        if (fillCol && (stroke.kind === 'fill' || stroke.fillColorId)) {
-          ctx.fillStyle = fillCol;
-          ctx.fill();
+          ctx.save();
+          ctx.globalAlpha = Math.max(
+            0.05,
+            Math.min(1, stroke.opacity * item.evalW.localTransform.opacity)
+          );
+          ctx.beginPath();
+          ctx.moveTo(projPts[0].x, projPts[0].y);
+          for (let i = 1; i < projPts.length; i++) {
+            ctx.lineTo(projPts[i].x, projPts[i].y);
+          }
+          if (stroke.closed || stroke.kind === 'fill') ctx.closePath();
+
+          if (fillHex && (stroke.kind === 'fill' || stroke.fillColorId)) {
+            ctx.fillStyle = shadeFactor < 0.99 ? shadeHex(fillHex, shadeFactor) : fillHex;
+            ctx.fill();
+          }
+          if (stroke.kind !== 'fill') {
+            ctx.strokeStyle = shadeFactor < 0.99 ? shadeHex(strokeHex, shadeFactor) : strokeHex;
+            ctx.lineWidth = Math.max(1.2, stroke.size * avgScale);
+            ctx.lineCap = stroke.lineCap || 'round';
+            ctx.lineJoin = stroke.lineJoin || 'round';
+            ctx.stroke();
+          }
+          ctx.restore();
         }
-        if (stroke.kind !== 'fill') {
-          ctx.strokeStyle = resolveStrokeColor(stroke);
-          ctx.lineWidth = Math.max(1.2, stroke.size * avgScale);
-          ctx.lineCap = stroke.lineCap || 'round';
-          ctx.lineJoin = stroke.lineJoin || 'round';
-          ctx.stroke();
-        }
-        ctx.restore();
+      };
+
+      // Extruded back-to-front depth slices (gives genuine visible Z-axis thickness when rotated X/Y)
+      for (let s = extrudeSteps; s >= 1; s--) {
+        const zSlice = -(depthPx * s) / extrudeSteps;
+        const shade = 0.56 + 0.24 * (1 - s / Math.max(1, extrudeSteps));
+        renderStrokeSlice(zSlice, shade);
       }
+      // Front face always uses 100% exact unaltered colors
+      renderStrokeSlice(0, 1);
     }
 
     // Optional clean selection/bounds outline (never rendered during 3D video recording)
@@ -402,11 +471,11 @@ export function render3DStageFrameToContext(
       ctx.strokeStyle =
         worldStyle === 'darkWired'
           ? isSelected
-            ? '#38BDF8'
-            : 'rgba(203, 213, 225, 0.35)'
+            ? '#F4F4F5'
+            : 'rgba(212, 212, 216, 0.3)'
           : isSelected
-            ? '#0284C7'
-            : 'rgba(100, 116, 139, 0.4)';
+            ? '#18181B'
+            : 'rgba(113, 113, 122, 0.38)';
       ctx.lineWidth = isSelected ? 1.8 : 1;
       ctx.stroke();
       ctx.restore();
@@ -652,7 +721,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
       const videoTrack = stream.getVideoTracks()[0] as
         | (MediaStreamTrack & { requestFrame?: () => void })
         | undefined;
-      const chosen = selectSupportedVideoMimeType(false);
+      const chosen = selectSupportedVideoMimeType(true);
       let recorder: MediaRecorder;
       try {
         recorder = chosen.mimeType
@@ -934,7 +1003,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
             const a = projLocal(liveKnifeDraft.start);
             const b = projLocal(liveKnifeDraft.end);
             ctx.save();
-            ctx.strokeStyle = '#EF4444';
+            ctx.strokeStyle = worldStyle === 'darkWired' ? '#F4F4F5' : '#18181B';
             ctx.lineWidth = 2.2;
             ctx.setLineDash([6, 4]);
             ctx.beginPath();
@@ -951,7 +1020,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
               y: item.evalW.localTransform.pivotY || bounds.cy,
             });
             ctx.save();
-            ctx.strokeStyle = '#F59E0B';
+            ctx.strokeStyle = worldStyle === 'darkWired' ? '#E4E4E7' : '#27272A';
             ctx.lineWidth = 2;
             ctx.beginPath();
             ctx.arc(piv.x, piv.y, 8, 0, Math.PI * 2);
@@ -968,17 +1037,17 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
             for (const mp of mwpState.transformPoints) {
               const p = projLocal({ x: mp.x, y: mp.y });
               ctx.save();
-              ctx.strokeStyle = 'rgba(245, 158, 11, 0.4)';
+              ctx.strokeStyle = worldStyle === 'darkWired' ? 'rgba(228, 228, 231, 0.45)' : 'rgba(24, 24, 27, 0.45)';
               ctx.setLineDash([4, 4]);
               ctx.beginPath();
               ctx.arc(p.x, p.y, (mp.radius || 140) * p.scale, 0, Math.PI * 2);
               ctx.stroke();
               ctx.setLineDash([]);
-              ctx.fillStyle = '#F59E0B';
+              ctx.fillStyle = worldStyle === 'darkWired' ? '#F4F4F5' : '#18181B';
               ctx.beginPath();
               ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
               ctx.fill();
-              ctx.strokeStyle = '#111318';
+              ctx.strokeStyle = worldStyle === 'darkWired' ? '#18181B' : '#FFFFFF';
               ctx.lineWidth = 1.6;
               ctx.stroke();
               ctx.restore();
@@ -997,14 +1066,17 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
               ctx.moveTo(a.x, a.y);
               ctx.lineTo(b.x, b.y);
               ctx.stroke();
-              ctx.fillStyle = '#F59E0B';
+              ctx.fillStyle = worldStyle === 'darkWired' ? '#E4E4E7' : '#27272A';
               ctx.beginPath();
               ctx.arc(a.x, a.y, 5, 0, Math.PI * 2);
               ctx.fill();
-              ctx.fillStyle = '#FFFFFF';
+              ctx.fillStyle = worldStyle === 'darkWired' ? '#18181B' : '#FFFFFF';
+              ctx.strokeStyle = worldStyle === 'darkWired' ? '#E4E4E7' : '#18181B';
+              ctx.lineWidth = 1.2;
               ctx.beginPath();
               ctx.arc(b.x, b.y, 4, 0, Math.PI * 2);
               ctx.fill();
+              ctx.stroke();
               ctx.restore();
             };
             if (active3DTool === 'bone') {
@@ -1015,10 +1087,10 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                 const dy = bn.endY - bn.y;
                 const ex = bn.x + dx * Math.cos(rad) - dy * Math.sin(rad);
                 const ey = bn.y + dx * Math.sin(rad) + dy * Math.cos(rad);
-                drawBone(bn.x, bn.y, ex, ey, '#F59E0B');
+                drawBone(bn.x, bn.y, ex, ey, worldStyle === 'darkWired' ? '#E4E4E7' : '#27272A');
               }
               if (liveBoneDraft) {
-                drawBone(liveBoneDraft.x, liveBoneDraft.y, liveBoneDraft.endX, liveBoneDraft.endY, '#38BDF8');
+                drawBone(liveBoneDraft.x, liveBoneDraft.y, liveBoneDraft.endX, liveBoneDraft.endY, worldStyle === 'darkWired' ? '#A1A1AA' : '#52525B');
               }
             }
           }
@@ -1036,13 +1108,13 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
             const c1 = projLocal(pose.c1);
             const p1 = projLocal(pose.p1);
             ctx.save();
-            ctx.strokeStyle = '#10B981';
+            ctx.strokeStyle = worldStyle === 'darkWired' ? '#F4F4F5' : '#18181B';
             ctx.lineWidth = 2.2;
             ctx.beginPath();
             ctx.moveTo(p0.x, p0.y);
             ctx.bezierCurveTo(c0.x, c0.y, c1.x, c1.y, p1.x, p1.y);
             ctx.stroke();
-            ctx.strokeStyle = 'rgba(16,185,129,0.5)';
+            ctx.strokeStyle = worldStyle === 'darkWired' ? 'rgba(228,228,231,0.5)' : 'rgba(24,24,27,0.45)';
             ctx.lineWidth = 1.2;
             ctx.beginPath();
             ctx.moveTo(p0.x, p0.y);
@@ -1051,11 +1123,11 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
             ctx.lineTo(c1.x, c1.y);
             ctx.stroke();
             for (const pt of [p0, c0, c1, p1]) {
-              ctx.fillStyle = '#10B981';
+              ctx.fillStyle = worldStyle === 'darkWired' ? '#F4F4F5' : '#18181B';
               ctx.beginPath();
               ctx.arc(pt.x, pt.y, 5.5, 0, Math.PI * 2);
               ctx.fill();
-              ctx.strokeStyle = '#FFFFFF';
+              ctx.strokeStyle = worldStyle === 'darkWired' ? '#18181B' : '#FFFFFF';
               ctx.lineWidth = 1.5;
               ctx.stroke();
             }
@@ -1066,18 +1138,18 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
           if (active3DTool === 'envelope' && layer.envelopeDeformer) {
             const pts = (deformState.envelopePosed ?? layer.envelopeDeformer.restPoints).map(projLocal);
             ctx.save();
-            ctx.strokeStyle = '#A855F7';
+            ctx.strokeStyle = worldStyle === 'darkWired' ? '#D4D4D8' : '#3F3F46';
             ctx.lineWidth = 1.8;
             ctx.beginPath();
             pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
             if (layer.envelopeDeformer.closed) ctx.closePath();
             ctx.stroke();
             for (const p of pts) {
-              ctx.fillStyle = '#A855F7';
+              ctx.fillStyle = worldStyle === 'darkWired' ? '#E4E4E7' : '#27272A';
               ctx.beginPath();
               ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
               ctx.fill();
-              ctx.strokeStyle = '#FFFFFF';
+              ctx.strokeStyle = worldStyle === 'darkWired' ? '#18181B' : '#FFFFFF';
               ctx.stroke();
             }
             ctx.restore();
@@ -1089,7 +1161,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
             const cols = layer.meshWarp.cols;
             const rows = layer.meshWarp.rows;
             ctx.save();
-            ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+            ctx.strokeStyle = worldStyle === 'darkWired' ? 'rgba(212, 212, 216, 0.7)' : 'rgba(63, 63, 70, 0.65)';
             ctx.lineWidth = 1.3;
             for (let r = 0; r <= rows; r++) {
               ctx.beginPath();
@@ -1110,7 +1182,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
               ctx.stroke();
             }
             for (const p of verts) {
-              ctx.fillStyle = '#38BDF8';
+              ctx.fillStyle = worldStyle === 'darkWired' ? '#E4E4E7' : '#27272A';
               ctx.beginPath();
               ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
               ctx.fill();
@@ -1124,11 +1196,11 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
               const off = deformState.puppetOffsets[pin.id] ?? { dx: 0, dy: 0 };
               const p = projLocal({ x: pin.restX + off.dx, y: pin.restY + off.dy });
               ctx.save();
-              ctx.fillStyle = '#F59E0B';
+              ctx.fillStyle = worldStyle === 'darkWired' ? '#F4F4F5' : '#18181B';
               ctx.beginPath();
               ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
               ctx.fill();
-              ctx.strokeStyle = '#FFFFFF';
+              ctx.strokeStyle = worldStyle === 'darkWired' ? '#18181B' : '#FFFFFF';
               ctx.lineWidth = 1.8;
               ctx.stroke();
               ctx.restore();
@@ -1253,37 +1325,50 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
     if (active3DTool === 'select') {
       const canvas = canvasRef.current;
       const rect = canvas?.getBoundingClientRect();
+      const sx = rect ? e.clientX - rect.left : 0;
+      const sy = rect ? e.clientY - rect.top : 0;
       const cam = getOrbitCameraParams(rect?.width || 720, rect?.height || 480);
+
+      // Instant front-to-back projected quad hit-testing (supports drawings & images at any rotation/tilt!)
       const sortedFrontFirst = [...layersIn3D]
         .filter((l) => l.visible)
         .map((l) => {
           const ev = evaluateWorldTransform(l, scene.layers, currentFrame);
           const m = transformToMat4(ev.localTransform, scene.width, scene.height);
+          const cid = l.type === 'drawing' ? getExposedDrawingId(l, currentFrame) : null;
+          const cell = cid ? l.drawings[cid] : undefined;
+          const allS = cell
+            ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay]
+            : [];
+          const b = getStrokesBounds(allS) ?? {
+            minX: scene.width * 0.25,
+            minY: scene.height * 0.2,
+            maxX: scene.width * 0.75,
+            maxY: scene.height * 0.8,
+            width: scene.width * 0.5,
+            height: scene.height * 0.6,
+            cx: scene.width * 0.5,
+            cy: scene.height * 0.5,
+          };
+          const pad = 16;
+          const quad = [
+            { x: b.minX - pad, y: b.minY - pad, z: 0 },
+            { x: b.maxX + pad, y: b.minY - pad, z: 0 },
+            { x: b.maxX + pad, y: b.maxY + pad, z: 0 },
+            { x: b.minX - pad, y: b.maxY + pad, z: 0 },
+          ].map((pt3) => projectPoint3DOrbit(applyMat4ToPoint3D(m, pt3), cam));
           const c = projectPoint3DOrbit(
-            applyMat4ToPoint3D(m, { x: scene.width * 0.5, y: scene.height * 0.5, z: 0 }),
+            applyMat4ToPoint3D(m, { x: b.cx, y: b.cy, z: 0 }),
             cam
           );
-          return { l, ev, depth: c.depth };
+          return { l, ev, b, quad, depth: c.depth };
         })
         .sort((a, b) => a.depth - b.depth);
 
       for (const item of sortedFrontFirst) {
-        const hitPt = getPointerLocalOnLayer(e, item.l);
-        if (!hitPt) continue;
-        const cid = item.l.type === 'drawing' ? getExposedDrawingId(item.l, currentFrame) : null;
-        const cell = cid ? item.l.drawings[cid] : undefined;
-        const allS = cell
-          ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay]
-          : [];
-        const b = getStrokesBounds(allS);
-        if (
-          b &&
-          hitPt.x >= b.minX - 24 &&
-          hitPt.x <= b.maxX + 24 &&
-          hitPt.y >= b.minY - 24 &&
-          hitPt.y <= b.maxY + 24
-        ) {
+        if (pointInProjectedQuad({ x: sx, y: sy }, item.quad, 12)) {
           onSelectLayer(item.l.id);
+          const hitPt = getPointerLocalOnLayer(e, item.l) ?? { x: item.b.cx, y: item.b.cy };
           dragRef.current = {
             kind: 'moveLayer',
             layerId: item.l.id,
@@ -1974,8 +2059,8 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
               title="Switch between clean White 3D World and Dark Wired 3D grid"
               className={`h-6 px-2 rounded text-[10px] font-semibold border transition-colors whitespace-nowrap ${
                 worldStyle === 'darkWired'
-                  ? 'bg-[#1E293B] border-[#38BDF8] text-[#38BDF8]'
-                  : 'bg-white border-slate-300 text-slate-900 hover:bg-slate-100'
+                  ? 'bg-[#18181B] border-[#52525B] text-[#F4F4F5]'
+                  : 'bg-white border-zinc-300 text-zinc-900 hover:bg-zinc-100'
               }`}
             >
               {worldStyle === 'white' ? 'White World' : 'Dark Wired'}
@@ -1986,7 +2071,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
               onClick={() => setTurntableOn((v) => !v)}
               className={`h-6 px-1.5 rounded text-[10px] transition-colors border whitespace-nowrap ${
                 turntableOn
-                  ? 'bg-[#D97706] border-[#F59E0B] text-white font-semibold'
+                  ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                   : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -2030,7 +2115,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
               data-testid="record-3d-video-btn"
               disabled={isRecording3D}
               onClick={handleRecord3DVideo}
-              className="h-6 px-2 rounded bg-[#DC2626] hover:bg-[#EF4444] text-white text-[10px] font-semibold disabled:opacity-60 whitespace-nowrap"
+              className="h-6 px-2 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[10px] font-semibold disabled:opacity-60 whitespace-nowrap"
             >
               {isRecording3D ? `Rec ${record3DProgress}%` : 'Rec 3D Video'}
             </button>
@@ -2039,7 +2124,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
               onClick={() => setShowBoundsFrame((v) => !v)}
               className={`h-6 px-1.5 rounded text-[10px] border transition-colors whitespace-nowrap ${
                 showBoundsFrame
-                  ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--accent)] font-medium'
+                  ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--text-primary)] font-medium'
                   : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-muted)]'
               }`}
             >
@@ -2077,7 +2162,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                 }}
                 className={`h-6 px-2 rounded text-[10px] font-medium whitespace-nowrap border transition-colors shrink-0 ${
                   isActive
-                    ? 'bg-[var(--accent)] border-[var(--accent)] text-white font-semibold'
+                    ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                     : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -2206,7 +2291,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                       type="button"
                       data-testid="empty-add-active-3d-btn"
                       onClick={onAddActiveTo3DSpace}
-                      className="h-8 px-3 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-medium"
+                      className="h-8 px-3 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-medium"
                     >
                       Add Selected Drawing to 3D
                     </button>
@@ -2257,7 +2342,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
               {selected3DLayer && (
                 <span
                   data-testid="3d-layer-kf-count"
-                  className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#D97706]/15 text-[#F59E0B] border border-[#F59E0B]/30"
+                  className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)]"
                 >
                   {selected3DLayer.keyframes.length} KF{selected3DLayer.keyframes.length === 1 ? '' : 's'}
                 </span>
@@ -2270,7 +2355,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                   title="Auto-Record Mode: automatically records animated keyframes whenever you move or rotate on any frame"
                   className={`h-6 px-1.5 rounded text-[10px] font-semibold border transition-colors ${
                     autoRecordMode
-                      ? 'bg-[#DC2626] border-[#EF4444] text-white'
+                      ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                       : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                   }`}
                 >
@@ -2286,7 +2371,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                 disabled={isLocked}
                 data-testid="3d-record-keyframe-btn"
                 onClick={() => onRecord3DKeyframe(selected3DLayer.id)}
-                className="h-6 px-2 rounded bg-[#D97706] hover:bg-[#F59E0B] text-white text-[10px] font-semibold disabled:opacity-40"
+                className="h-6 px-2 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[10px] font-semibold disabled:opacity-40"
               >
                 Record 3D KF (F{currentFrame})
               </button>
@@ -2296,7 +2381,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                   disabled={isLocked}
                   data-testid="3d-record-kf-next-btn"
                   onClick={onRecordKeyframeAndStep}
-                  className="h-6 px-2 rounded bg-[#DC2626] hover:bg-[#EF4444] text-white text-[10px] font-semibold disabled:opacity-40"
+                  className="h-6 px-2 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[10px] font-semibold disabled:opacity-40"
                 >
                   Record + Next (+6f)
                 </button>
@@ -2323,7 +2408,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                   data-testid="3d-remove-object-btn"
                   onClick={() => onDelete3DLayer(selected3DLayer.id)}
                   title="Remove this drawing from 3D Space"
-                  className="h-7 px-2 rounded bg-[var(--bg-surface)] hover:bg-[#DC2626]/20 hover:text-[#EF4444] border border-[var(--border-strong)] text-[10px] text-[var(--text-primary)] shrink-0 disabled:opacity-40"
+                  className="h-7 px-2 rounded bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[10px] text-[var(--text-primary)] shrink-0 disabled:opacity-40"
                 >
                   Remove
                 </button>
@@ -2334,7 +2419,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
           )}
 
           {isLocked && (
-            <div className="text-[10px] text-[#F59E0B] font-medium">
+            <div className="text-[10px] text-[var(--text-primary)] font-medium">
               Layer is locked — unlock in Timeline to modify.
             </div>
           )}
@@ -2399,7 +2484,6 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                   max={600}
                   step={1}
                   disabled={isLocked}
-                  accentColor="#EF4444"
                   value={Math.round(activeT.x)}
                   formatValue={(v) => `${Math.round(v)} px`}
                   onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { x: v })}
@@ -2412,7 +2496,6 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                   max={400}
                   step={1}
                   disabled={isLocked}
-                  accentColor="#16A34A"
                   value={Math.round(activeT.y)}
                   formatValue={(v) => `${Math.round(v)} px`}
                   onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { y: v })}
@@ -2425,7 +2508,6 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                   max={700}
                   step={2}
                   disabled={isLocked}
-                  accentColor="#0284C7"
                   value={Math.round(activeT.z || 0)}
                   formatValue={(v) => `${Math.round(v)}`}
                   onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { z: v })}
@@ -2435,7 +2517,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
               {/* ROTATE X / Y / Z */}
               <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-semibold tracking-wide text-[#D97706]">
+                  <span className="text-[10px] font-semibold tracking-wide text-[var(--text-primary)]">
                     Rotate (X / Y / Z)
                   </span>
                   <button
@@ -2462,7 +2544,6 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                   max={180}
                   step={1}
                   disabled={isLocked}
-                  accentColor="#EF4444"
                   value={Math.round(activeT.rotateX || 0)}
                   formatValue={(v) => `${Math.round(v)}°`}
                   onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { rotateX: v })}
@@ -2475,7 +2556,6 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                   max={180}
                   step={1}
                   disabled={isLocked}
-                  accentColor="#16A34A"
                   value={Math.round(activeT.rotateY || 0)}
                   formatValue={(v) => `${Math.round(v)}°`}
                   onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { rotateY: v })}
@@ -2488,18 +2568,17 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                   max={180}
                   step={1}
                   disabled={isLocked}
-                  accentColor="#0284C7"
                   value={Math.round(activeT.rotation || 0)}
                   formatValue={(v) => `${Math.round(v)}°`}
                   onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { rotation: v })}
                 />
               </div>
 
-              {/* SCALE X / Y */}
+              {/* SCALE X / Y / Z (0..30 Depth Thickness) */}
               <div className="p-2.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-semibold tracking-wide text-[#16A34A]">
-                    Scale (X / Y)
+                  <span className="text-[10px] font-semibold tracking-wide text-[var(--text-primary)]">
+                    Scale (X / Y / Z)
                   </span>
                   <button
                     type="button"
@@ -2508,7 +2587,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                       onUpdateLayer3DTransform(selected3DLayer.id, {
                         scaleX: 1,
                         scaleY: 1,
-                        scaleZ: 1,
+                        scaleZ: 0,
                       })
                     }
                     className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-40"
@@ -2525,7 +2604,6 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                   max={300}
                   step={1}
                   disabled={isLocked}
-                  accentColor="#EF4444"
                   value={Math.round(activeT.scaleX * 100)}
                   formatValue={(v) => `${(v / 100).toFixed(2)}x`}
                   onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { scaleX: v / 100 })}
@@ -2538,10 +2616,21 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                   max={300}
                   step={1}
                   disabled={isLocked}
-                  accentColor="#16A34A"
                   value={Math.round(activeT.scaleY * 100)}
                   formatValue={(v) => `${(v / 100).toFixed(2)}x`}
                   onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { scaleY: v / 100 })}
+                />
+                <StudioSlider
+                  testId="3d-scale-z"
+                  label="Scale Z (Depth)"
+                  ariaLabel="3D Scale Z"
+                  min={0}
+                  max={30}
+                  step={0.5}
+                  disabled={isLocked}
+                  value={clampScaleZ(activeT.scaleZ)}
+                  formatValue={(v) => `${v.toFixed(1)}`}
+                  onChange={(v) => onUpdateLayer3DTransform(selected3DLayer.id, { scaleZ: clampScaleZ(v) })}
                 />
               </div>
             </>
@@ -2575,7 +2664,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                           onClick={() => setShapeType3D(s)}
                           className={`h-6 rounded capitalize text-[10px] font-medium border ${
                             shapeType3D === s
-                              ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                              ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                               : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                           }`}
                         >
@@ -2597,7 +2686,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                             onClick={() => setLiquifyMode3D(m)}
                             className={`h-6 rounded capitalize text-[10px] font-medium border ${
                               liquifyMode3D === m
-                                ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                                ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                                 : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                             }`}
                           >
@@ -2634,7 +2723,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                       onClick={() => setBoneMode3D('setup')}
                       className={`h-7 rounded text-[10px] font-semibold border ${
                         boneMode3D === 'setup'
-                          ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
+                          ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                           : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                       }`}
                     >
@@ -2645,7 +2734,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                       onClick={() => setBoneMode3D('pose')}
                       className={`h-7 rounded text-[10px] font-semibold border ${
                         boneMode3D === 'pose'
-                          ? 'bg-[#D97706] border-[#F59E0B] text-white'
+                          ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
                           : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
                       }`}
                     >
@@ -2653,6 +2742,135 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                     </button>
                   </div>
                 )}
+
+                {active3DTool === 'arcDeform' && selected3DLayer && (() => {
+                  const cid = getExposedDrawingId(selected3DLayer, currentFrame);
+                  const cell = cid ? selected3DLayer.drawings[cid] : undefined;
+                  const allS = cell ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay] : [];
+                  const curBounds = getStrokesBounds(allS) ?? DEFAULT_ARC_DEFORM.bounds;
+                  const activeArc =
+                    selected3DLayer.keyframes.find((k) => k.frame === currentFrame)?.arcDeformPose ??
+                    selected3DLayer.arcDeform ??
+                    createArcDeformFromBounds(curBounds);
+                  const updateArc = (patch: Partial<ArcDeformConfig>) => {
+                    const next: ArcDeformConfig = {
+                      ...activeArc,
+                      ...patch,
+                      enabled: true,
+                      bounds: activeArc.bounds ?? createArcDeformFromBounds(curBounds).bounds,
+                    };
+                    onUpdateLayer3DDirect(selected3DLayer.id, (cur) => ({
+                      ...cur,
+                      arcDeform: cur.arcDeform ?? next,
+                      deformerMode: 'arcDeform',
+                    }));
+                    onUpdateLayerKeyframe3D(selected3DLayer.id, () => ({
+                      arcDeformPose: next,
+                    }));
+                  };
+                  return (
+                    <div className="space-y-2 pt-1">
+                      <div className="grid grid-cols-2 gap-1">
+                        {(['vertical', 'horizontal'] as const).map((ax) => (
+                          <button
+                            key={ax}
+                            type="button"
+                            onClick={() => updateArc({ axis: ax })}
+                            className={`h-6 rounded capitalize text-[10px] font-medium border ${
+                              activeArc.axis === ax
+                                ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
+                                : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            {ax} Spine
+                          </button>
+                        ))}
+                      </div>
+                      <StudioSlider
+                        testId="3d-arc-bend"
+                        label="Arc Bend"
+                        min={-180}
+                        max={180}
+                        step={1}
+                        value={Math.round(activeArc.bendDeg)}
+                        formatValue={(v) => `${Math.round(v)}°`}
+                        onChange={(v) => updateArc({ bendDeg: v })}
+                      />
+                      <StudioSlider
+                        testId="3d-arc-twist"
+                        label="Twist Swirl"
+                        min={-180}
+                        max={180}
+                        step={1}
+                        value={Math.round(activeArc.twistDeg)}
+                        formatValue={(v) => `${Math.round(v)}°`}
+                        onChange={(v) => updateArc({ twistDeg: v })}
+                      />
+                      <StudioSlider
+                        testId="3d-arc-wave-amp"
+                        label="Wave Ripple"
+                        min={0}
+                        max={100}
+                        step={1}
+                        value={Math.round(activeArc.waveAmp)}
+                        formatValue={(v) => `${Math.round(v)}px`}
+                        onChange={(v) => updateArc({ waveAmp: v })}
+                      />
+                      <StudioSlider
+                        label="Wave Cycles"
+                        min={1}
+                        max={8}
+                        step={0.5}
+                        value={activeArc.waveFreq}
+                        formatValue={(v) => `${v.toFixed(1)}x`}
+                        onChange={(v) => updateArc({ waveFreq: v })}
+                      />
+                      <StudioSlider
+                        label="Wave Phase"
+                        min={0}
+                        max={360}
+                        step={5}
+                        value={Math.round(activeArc.wavePhase)}
+                        formatValue={(v) => `${Math.round(v)}°`}
+                        onChange={(v) => updateArc({ wavePhase: v })}
+                      />
+                      <StudioSlider
+                        label="Taper"
+                        min={-80}
+                        max={80}
+                        step={1}
+                        value={Math.round(activeArc.taper * 100)}
+                        formatValue={(v) => `${Math.round(v)}%`}
+                        onChange={(v) => updateArc({ taper: v / 100 })}
+                      />
+                      <StudioSlider
+                        label="Mid Bulge"
+                        min={-80}
+                        max={80}
+                        step={1}
+                        value={Math.round(activeArc.bulge * 100)}
+                        formatValue={(v) => `${Math.round(v)}%`}
+                        onChange={(v) => updateArc({ bulge: v / 100 })}
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateArc({
+                            bendDeg: 0,
+                            twistDeg: 0,
+                            waveAmp: 0,
+                            wavePhase: 0,
+                            taper: 0,
+                            bulge: 0,
+                          })
+                        }
+                        className="w-full h-6 rounded text-[10px] border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      >
+                        Reset Bend & Wave
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Quick Deformer Setup on Selected Flat 2D Drawing in 3D Space */}
@@ -2698,7 +2916,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                     type="button"
                     data-testid="3d-activate-mwp-btn"
                     onClick={() => setActive3DTool('mwp')}
-                    className="h-7 rounded bg-[#F59E0B]/20 hover:bg-[#F59E0B]/30 border border-[#F59E0B]/50 text-[#F59E0B] text-[10px] font-semibold"
+                    className="h-7 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[10px] font-semibold"
                   >
                     MWP Mesh Warp
                   </button>
@@ -2722,7 +2940,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                           key={b.id}
                           type="button"
                           onClick={() => onRunBooleanOp3D(selected3DLayer.id, b.id)}
-                          className="h-6 rounded bg-[var(--bg-input)] hover:bg-[#10B981]/20 border border-[var(--border-subtle)] text-[10px] font-medium"
+                          className="h-6 rounded bg-[var(--bg-input)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[10px] font-medium"
                         >
                           {b.label}
                         </button>
@@ -2758,7 +2976,7 @@ export const Stage3DView: React.FC<Stage3DViewProps> = ({
                     disabled={isLocked || selected3DLayer.type !== 'drawing'}
                     data-testid="3d-fill-closed-gaps-btn"
                     onClick={() => onColorFill3DLayer(selected3DLayer.id, fillColor3D, true)}
-                    className="h-8 px-3 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold disabled:opacity-40"
+                    className="h-8 px-3 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold disabled:opacity-40"
                   >
                     Fill Closed Gaps &amp; Recolor
                   </button>

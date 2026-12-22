@@ -66,6 +66,7 @@ const TOOL_ITEMS: ToolItem[] = [
   { id: 'meshWarp', label: 'Mesh Warp Grid', hotkey: 'M', group: 'deform' },
   { id: 'mwpWarp', label: 'Mesh Warp (MWP)', hotkey: 'Shift+M', group: 'deform' },
   { id: 'puppetWarp', label: 'Puppet Pin Warp', hotkey: 'U', group: 'deform' },
+  { id: 'arcDeform', label: 'Bend, Twist & Wave', hotkey: 'Shift+U', group: 'deform' },
   { id: 'liquify', label: 'Liquify Sculpt', hotkey: 'Q', group: 'deform' },
   { id: 'freezeMask', label: 'Liquify Freeze Mask', hotkey: 'Shift+F', group: 'deform' },
   { id: 'studio360', label: '360° Studio', hotkey: 'Shift+3', group: 'deform' },
@@ -118,7 +119,7 @@ export const ToolDock: React.FC<ToolDockProps> = ({
                       aria-pressed={isActive}
                       className={`min-h-[42px] px-2.5 py-1.5 rounded-md border flex items-center justify-between gap-2 text-left transition-colors ${
                         isActive
-                          ? 'bg-[var(--accent)] border-[var(--accent)] text-white font-semibold'
+                          ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)] font-semibold'
                           : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                       }`}
                     >
@@ -128,7 +129,7 @@ export const ToolDock: React.FC<ToolDockProps> = ({
                       </span>
                       <span
                         className={`text-[9px] font-mono shrink-0 ${
-                          isActive ? 'text-white/80' : 'text-[var(--text-muted)]'
+                          isActive ? 'text-[var(--accent-fg)]/75' : 'text-[var(--text-muted)]'
                         }`}
                       >
                         {tool.hotkey}
@@ -211,7 +212,7 @@ export const ToolDock: React.FC<ToolDockProps> = ({
                         : 'h-8 justify-center'
                     } ${
                       isActive
-                        ? 'bg-[var(--accent)] text-white font-semibold shadow-xs'
+                        ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-semibold shadow-xs'
                         : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -223,7 +224,7 @@ export const ToolDock: React.FC<ToolDockProps> = ({
                         </span>
                         <span
                           className={`text-[9px] font-mono shrink-0 ${
-                            isActive ? 'text-white/80' : 'text-[var(--text-muted)]'
+                            isActive ? 'text-[var(--accent-fg)]/75' : 'text-[var(--text-muted)]'
                           }`}
                         >
                           {tool.hotkey}

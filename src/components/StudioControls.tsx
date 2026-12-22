@@ -117,7 +117,7 @@ export const StudioSlider: React.FC<StudioSliderProps> = ({
         />
       </div>
       <div
-        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-[4px] border border-white/80 shadow-sm pointer-events-none"
+        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-[4px] border border-[var(--bg-surface)] shadow-sm pointer-events-none"
         style={{
           left: `${pct}%`,
           backgroundColor: accentColor || 'var(--accent)',
@@ -178,8 +178,10 @@ export const StudioToggle: React.FC<StudioToggleProps> = ({
       } ${disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
     >
       <span
-        className={`w-3 h-3 rounded-full bg-white shadow transition-transform duration-150 ${
-          checked ? 'translate-x-3.5' : 'translate-x-0'
+        className={`w-3 h-3 rounded-full shadow transition-transform duration-150 ${
+          checked
+            ? 'bg-[var(--accent-fg)] translate-x-3.5'
+            : 'bg-[var(--text-primary)] translate-x-0'
         }`}
       />
     </button>
@@ -292,7 +294,7 @@ export const StudioSelect: React.FC<StudioSelectProps> = ({
                 }}
                 className={`w-full px-2.5 py-1.5 text-left text-[11px] flex items-center justify-between gap-2 transition-colors ${
                   selected
-                    ? 'bg-[var(--accent)] text-white font-medium'
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-medium'
                     : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >

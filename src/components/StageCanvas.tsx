@@ -36,6 +36,13 @@ import {
 } from '../engine/math';
 import { computeVectorPaintFill } from '../engine/paintBucket';
 import {
+  applyGroupToDrawingStrokes,
+  expandSelectionWithGroups,
+  fastHitTestStrokes,
+  getAllCellStrokesBackToFront,
+  linkFillWithNearbyOutlines,
+} from '../engine/selectionCohesion';
+import {
   createSelectionMaskFromPolygonUrl,
   paintFreezeMaskStroke,
   paintGradientOnRasterLayer,
@@ -1730,24 +1737,29 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     const cell = cellId ? activeLayer.drawings[cellId] : undefined;
     const subStrokes = cell ? cell.art[toolConfig.activeSubLayer] : [];
 
-    // === SELECT TOOL ===
+    // === SELECT TOOL (Instant single-click selection across all sublayers + locked group cohesion) ===
     if (tool === 'select') {
-      const allLayerStrokes = cell
-        ? [...cell.art.underlay, ...cell.art.colour, ...cell.art.line, ...cell.art.overlay]
-        : subStrokes;
-      const hitPool = activeLayer.isUnifiedObject ? allLayerStrokes : subStrokes;
-      const hit = hitTestStrokes(hitPool, localPt, 12 / viewSettings.zoom);
+      const allLayerStrokes = getAllCellStrokesBackToFront(cell);
+      const hitTolerance = Math.max(14, 16 / Math.max(0.2, viewSettings.zoom));
+      const hit = fastHitTestStrokes(allLayerStrokes, localPt, hitTolerance);
       if (hit) {
-        // If this is a Unified Single Object, clicking ANY part selects the ENTIRE unified object as 1!
-        const nextIds = activeLayer.isUnifiedObject
-          ? allLayerStrokes.map((s) => s.id)
-          : e.shiftKey
-            ? selectedStrokeIds.includes(hit.id)
-              ? selectedStrokeIds.filter((id) => id !== hit.id)
-              : [...selectedStrokeIds, hit.id]
-            : selectedStrokeIds.includes(hit.id)
-              ? selectedStrokeIds
-              : [hit.id];
+        // Always select the full linked group (outline + fill) or unified object immediately on 1 click!
+        let nextIds: string[];
+        if (activeLayer.isUnifiedObject) {
+          nextIds = allLayerStrokes.map((s) => s.id);
+        } else if (e.shiftKey) {
+          const hitGroup = expandSelectionWithGroups(allLayerStrokes, [hit.id], false);
+          const hitGroupSet = new Set(hitGroup);
+          const alreadyAllSelected = hitGroup.every((id) => selectedStrokeIds.includes(id));
+          nextIds = alreadyAllSelected
+            ? selectedStrokeIds.filter((id) => !hitGroupSet.has(id))
+            : Array.from(new Set([...selectedStrokeIds, ...hitGroup]));
+        } else {
+          const hitGroup = expandSelectionWithGroups(allLayerStrokes, [hit.id], false);
+          nextIds = hitGroup.every((id) => selectedStrokeIds.includes(id))
+            ? expandSelectionWithGroups(allLayerStrokes, selectedStrokeIds, false)
+            : hitGroup;
+        }
         onSelectStrokes(nextIds);
         if (shouldDragAnimateLayerTransform(activeLayer, currentFrame, autoRecordMode)) {
           const world = evaluateWorldTransform(activeLayer, scene.layers, currentFrame);
@@ -1773,8 +1785,9 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           return;
         }
         const origMap = new Map<string, StrokePoint[]>();
-        for (const s of hitPool) {
-          if (nextIds.includes(s.id)) {
+        const nextSet = new Set(nextIds);
+        for (const s of allLayerStrokes) {
+          if (nextSet.has(s.id)) {
             origMap.set(
               s.id,
               s.points.map((p) => ({
@@ -1847,6 +1860,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
           4
         );
         if (hitFill) {
+          const lockedHex = paletteMap.get(toolConfig.activeColorId)?.color;
           onCommitDrawingMutation(activeLayer.id, currentFrame, (c) => ({
             ...c,
             art: {
@@ -1855,7 +1869,9 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
                 toolConfig.paintMode === 'unpaint'
                   ? c.art[targetSub].filter((s) => s.id !== hitFill.id)
                   : c.art[targetSub].map((s) =>
-                      s.id === hitFill.id ? { ...s, colorId: toolConfig.activeColorId } : s
+                      s.id === hitFill.id
+                        ? { ...s, colorId: toolConfig.activeColorId, customColor: lockedHex }
+                        : s
                     ),
             },
           }));
@@ -1893,14 +1909,21 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       });
 
       if (newFill) {
-        onCommitDrawingMutation(activeLayer.id, currentFrame, (c) => ({
-          ...c,
-          art: {
-            ...c.art,
-            [targetSub]: [...c.art[targetSub], newFill],
-          },
-        }));
-        onStatusMessage(`Painted vector fill on ${targetSub.toUpperCase()} Art`);
+        const lockedHex = paletteMap.get(toolConfig.activeColorId)?.color;
+        const lockedFill: VectorStroke = {
+          ...newFill,
+          customColor: lockedHex ?? newFill.customColor,
+        };
+        // Permanently link this fill to its enclosing outline stroke(s) with one shared groupId
+        const { groupId, linkedStrokeIds } = linkFillWithNearbyOutlines(cell, lockedFill);
+        onCommitDrawingMutation(activeLayer.id, currentFrame, (c) =>
+          applyGroupToDrawingStrokes(c, linkedStrokeIds, groupId, {
+            sub: targetSub,
+            fill: lockedFill,
+          })
+        );
+        onSelectStrokes([...linkedStrokeIds, lockedFill.id]);
+        onStatusMessage('Filled & linked color with drawing as one unit');
       } else {
         onStatusMessage('Region is open — increase Close Gap or use Close Gap tool (C)');
       }
@@ -1909,10 +1932,12 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
 
     // === TEXT TOOL ===
     if (tool === 'text') {
+      const lockedHex = scene.palette.find((p) => p.id === toolConfig.activeColorId)?.color;
       const textStroke: VectorStroke = {
         id: `txt_${Date.now().toString(36)}`,
         kind: 'text',
         colorId: toolConfig.activeColorId,
+        customColor: lockedHex,
         points: [{ x: localPt.x, y: localPt.y, pressure: 1 }],
         size: toolConfig.textFontSize,
         minSizeRatio: 1,
@@ -1975,10 +2000,12 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
     if (tool === 'line' || tool === 'rectangle' || tool === 'ellipse' || tool === 'shapeStar') {
       const safeStart = clampStagePtToLayerLocal(stagePt, activeLayer);
       const isLineShape = tool === 'line' || (tool === 'shapeStar' && toolConfig.animShapeType === 'line');
+      const lockedHex = scene.palette.find((p) => p.id === toolConfig.activeColorId)?.color;
       const stroke: VectorStroke = {
         id: `shp_${Date.now().toString(36)}`,
         kind: 'shape',
         colorId: toolConfig.activeColorId,
+        customColor: lockedHex,
         fillColorId: toolConfig.shapeFillEnabled && !isLineShape ? toolConfig.activeColorId : undefined,
         points: [
           { x: safeStart.x, y: safeStart.y, pressure: 1 },
@@ -2002,6 +2029,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
 
     // === BRUSH / PENCIL / CLOSE GAP TOOLS ===
     const safeStart = clampStagePtToLayerLocal(stagePt, activeLayer);
+    const lockedStrokeHex = scene.palette.find((p) => p.id === toolConfig.activeColorId)?.color;
     const pressure =
       toolConfig.usePressure && e.pointerType === 'pen' && e.pressure > 0
         ? Math.max(0.1, e.pressure)
@@ -2011,6 +2039,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       id: `str_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`,
       kind: tool === 'closeGap' ? 'gapCloser' : tool === 'pencil' ? 'pencil' : 'brush',
       colorId: toolConfig.activeColorId,
+      customColor: tool === 'closeGap' ? undefined : lockedStrokeHex,
       points: [{ x: safeStart.x, y: safeStart.y, pressure }],
       size:
         tool === 'closeGap'
@@ -2376,25 +2405,28 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       const dx = localPt.x - op.start.x;
       const dy = localPt.y - op.start.y;
       onCommitDrawingMutation(activeLayerId, currentFrame, (cell) => {
-        const sub = toolConfig.activeSubLayer;
+        const shiftList = (list: VectorStroke[]) =>
+          list.map((s) => {
+            const orig = op.origMap.get(s.id);
+            if (!orig) return s;
+            return {
+              ...s,
+              points: orig.map((p) => ({
+                ...p,
+                x: p.x + dx,
+                y: p.y + dy,
+                inHandle: p.inHandle ? { x: p.inHandle.x + dx, y: p.inHandle.y + dy } : undefined,
+                outHandle: p.outHandle ? { x: p.outHandle.x + dx, y: p.outHandle.y + dy } : undefined,
+              })),
+            };
+          });
         return {
           ...cell,
           art: {
-            ...cell.art,
-            [sub]: cell.art[sub].map((s) => {
-              const orig = op.origMap.get(s.id);
-              if (!orig) return s;
-              return {
-                ...s,
-                points: orig.map((p) => ({
-                  ...p,
-                  x: p.x + dx,
-                  y: p.y + dy,
-                  inHandle: p.inHandle ? { x: p.inHandle.x + dx, y: p.inHandle.y + dy } : undefined,
-                  outHandle: p.outHandle ? { x: p.outHandle.x + dx, y: p.outHandle.y + dy } : undefined,
-                })),
-              };
-            }),
+            overlay: shiftList(cell.art.overlay),
+            line: shiftList(cell.art.line),
+            colour: shiftList(cell.art.colour),
+            underlay: shiftList(cell.art.underlay),
           },
         };
       });
@@ -3029,9 +3061,9 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       const activeLayer = getActiveLayer();
       const cellId = activeLayer ? getExposedDrawingId(activeLayer, currentFrame) : null;
       const cell = activeLayer && cellId ? activeLayer.drawings[cellId] : null;
-      if (cell) {
-        const sub = cell.art[toolConfig.activeSubLayer];
-        const hits = sub
+      if (cell && activeLayer) {
+        const all = getAllCellStrokesBackToFront(cell);
+        const rawHits = all
           .filter((s) => {
             const b = getStrokesBounds([s]);
             if (!b) return false;
@@ -3043,7 +3075,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             );
           })
           .map((s) => s.id);
-        onSelectStrokes(hits);
+        onSelectStrokes(expandSelectionWithGroups(all, rawHits, activeLayer.isUnifiedObject));
       }
       setMarqueeBox(null);
       return;
@@ -3288,7 +3320,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
       {isActiveLayerLocked && currentActiveLayer && (
         <div
           data-testid="stage-locked-layer-banner"
-          className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-lg bg-[var(--bg-panel)]/95 border border-[#F59E0B]/70 text-xs font-medium text-[#F59E0B] shadow-md pointer-events-none"
+          className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-lg bg-[var(--bg-panel)]/95 border border-[var(--border-strong)] text-xs font-medium text-[var(--text-primary)] shadow-md pointer-events-none"
         >
           Layer &quot;{currentActiveLayer.name}&quot; is locked — unlock to select or edit
         </div>
@@ -3335,7 +3367,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             <div className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[var(--border-strong)]" />
             <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-[var(--border-strong)]" />
             <div
-              className="pointer-events-none absolute w-4 h-4 -ml-2 -mt-2 rounded-full bg-[#F59E0B] border-2 border-white shadow"
+              className="pointer-events-none absolute w-4 h-4 -ml-2 -mt-2 rounded-full bg-[var(--accent)] border-2 border-[var(--bg-surface)] shadow"
               style={{
                 left: `${((scene.masterController.x + 1) * 0.5) * 100}%`,
                 top: `${((scene.masterController.y + 1) * 0.5) * 100}%`,
@@ -3363,7 +3395,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
                   type="button"
                   data-testid="stage-convert-single-object-btn"
                   onClick={onConvertLassoToSingleObject}
-                  className="h-7 px-2.5 rounded bg-[#16A34A] hover:bg-[#22C55E] text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
+                  className="h-7 px-2.5 rounded bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[11px] font-semibold whitespace-nowrap shrink-0"
                 >
                   Convert to 1 Single Object
                 </button>
@@ -3373,7 +3405,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
                 type="button"
                 data-testid="stage-add-3d-btn"
                 onClick={onAddSelectedTo3DSpace}
-                className="h-7 px-2.5 rounded bg-[#0E7490] hover:bg-[#0891B2] text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
+                className="h-7 px-2.5 rounded bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-strong)] text-[var(--text-primary)] text-[11px] font-semibold whitespace-nowrap shrink-0"
               >
                 Add to 3D Space
               </button>
@@ -3398,7 +3430,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
               title={sub.label}
               className={`w-8 h-8 md:w-7 md:h-7 rounded text-xs font-mono font-semibold transition-colors flex items-center justify-center ${
                 isActive
-                  ? 'bg-[var(--accent)] text-white'
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -3438,7 +3470,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
               onClick={() => onChangeViewSettings({ rotation: 0 })}
               aria-label="Reset Desk Rotation"
               title="Reset Rotation"
-              className="h-7 px-1.5 rounded text-[11px] font-mono tabular-nums text-[#F59E0B] hover:bg-[var(--bg-hover)] flex items-center gap-1 whitespace-nowrap shrink-0"
+              className="h-7 px-1.5 rounded text-[11px] font-mono tabular-nums text-[var(--text-primary)] hover:bg-[var(--bg-hover)] flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <RotateCcw className="w-3 h-3" />
               <span>{Math.round(viewSettings.rotation)}°</span>
@@ -3455,7 +3487,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             title="Light Table (Dim other layers)"
             className={`h-7 px-2 rounded text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               viewSettings.lightTable
-                ? 'bg-[var(--accent)] text-white'
+                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
@@ -3471,7 +3503,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             title="12-Field Animation Chart"
             className={`h-7 px-2 rounded text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               viewSettings.showGrid
-                ? 'bg-[var(--accent)] text-white'
+                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
@@ -3487,7 +3519,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             title="Action & Title Safe Areas"
             className={`h-7 px-2 rounded text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               viewSettings.showSafeAreas
-                ? 'bg-[var(--accent)] text-white'
+                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
@@ -3503,7 +3535,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             title="Show Strokes & Gap Closers (K)"
             className={`h-7 px-2 rounded text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               viewSettings.showStrokes
-                ? 'bg-[var(--accent)] text-white'
+                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
@@ -3519,7 +3551,7 @@ export const StageCanvas: React.FC<StageCanvasProps> = ({
             title="Camera Frame Mask"
             className={`h-7 px-2 rounded text-[11px] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
               viewSettings.cameraMask
-                ? 'bg-[var(--accent)] text-white'
+                ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
                 : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
